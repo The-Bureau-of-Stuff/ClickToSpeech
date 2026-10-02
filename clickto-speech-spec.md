@@ -1,0 +1,496 @@
+# ClickTo: Speech — Technical Specification
+
+**Project naming:** `ClickToSpeech.*`, following ClickTo: Slideshow. `Img2PDF` was the only app
+to use an internal codename, and it stays the exception (decided 2026-10-02).
+**Product name:** ClickTo: Speech
+**Target:** Windows 11 (22H2+), Windows 10 20H1+ as secondary
+**Distribution:** Microsoft Store
+**Status:** greenfield; Store name reserved in Partner Center. Shared app chrome (About dialog,
+diagnostics, theme, title bar, rating prompt, cross-promo panel) comes from the `Bureau.Common`
+library as a git submodule. Moderate source-level reuse of app logic from ClickTo: Slideshow
+(`ClickToSlideshow`, the newer and preferred source) and ClickTo: PDF
+(`Img2PDF`).
+**Start here:** §0 — how this app sits on the shared repo, and the family behaviour it inherits.
+
+---
+
+## 0. Building on the family
+
+This app joins two shipped siblings. Most of what is not in this spec is already decided in
+**`Bureau.Common`**, the shared repo, and this spec deliberately does not repeat it.
+
+### Read these first, in this order
+
+| Document | What it settles |
+|---|---|
+| `external/Bureau.Common/docs/new-app-checklist.md` | Every step from empty repo to first working window, in order. Follow it literally |
+| `external/Bureau.Common/docs/app-conventions.md` | Window layout, theme, About dialog, behaviour, shell extension, localization, release notes |
+| `external/Bureau.Common/docs/lessons.md` | Build toolchain, MSIX, WinUI traps, **testing the running app safely**, Store submission |
+| `external/Bureau.Common/docs/family-guide.md` | Store identities (§0), listing copy, icons, screenshots |
+| `external/Bureau.Common/CLAUDE.md` | The shared library's own rules, before changing anything in it |
+
+`family-context.md` is imported into this repo's `CLAUDE.md`, so every session already has the
+one-page family overview.
+
+**Where this spec and `app-conventions.md` disagree, the conventions win** — unless §0.4 below
+says explicitly why this app differs. Raise a conflict rather than quietly diverging.
+
+### 0.1 How the shared repo is consumed
+
+- `Bureau.Common` is a **git submodule at `external/Bureau.Common`, pinned to one commit.** The
+  pin is the point: an old Store build can be rebuilt exactly, chrome included.
+- `git clone --recurse-submodules`. After a pull that moves the pin, run
+  `git submodule update --init` — without it `external/Bureau.Common` is empty and the build
+  fails on a missing project.
+- Add the project to the `.sln`; only `<Name>.App` carries the `ProjectReference`.
+- **Shared chrome changes happen in `Bureau.Common`:** commit and push there first, then bump
+  this repo's pin. Never edit files under `external/` as if they belonged to this repo.
+- Its rules that bite most often:
+  - **no network calls, ever** — the cross-promo list is hardcoded for exactly that reason;
+  - strings in that library use **its own** resource map (`Strings.Get`); a parameterless
+    `ResourceLoader` would read the app's map instead;
+  - its XAML `x:Uid` keys need the property suffix (`.Text`, `.Content`) or they render blank
+    with no error;
+  - `AppVersion` reads the **entry assembly**, so it reports this app's version, not the
+    library's;
+  - WindowsAppSDK stays at the family version (2.3.1), in step with the apps.
+
+### 0.2 What comes from where
+
+| Layer | Source | Note |
+|---|---|---|
+| About dialog, cross-promo panel, rating prompt, title-bar theme, `AppVersion`, `Palette.xaml`, `Styles.xaml` | `Bureau.Common` | Use them; do not build a second one |
+| Shell extension, save flow, logging, settings, undo, sort comparers, data folders | **Written in this app**, ported from `ClickToSlideshow` | Deliberately *not* shared. `app-conventions.md` is what keeps them consistent |
+| This app's engine (`.Core`) | New work | §4 |
+
+Copy csproj, vcxproj and wapproj settings from **`ClickToSlideshow`** — the newest app — not
+from `Img2PDF`. Same for the shell extension: start from `ClickToSlideshow.ShellExtension`.
+
+### 0.3 Standard behaviour required from day one
+
+All of this is in `app-conventions.md`; it is listed here so nothing is missed. The starred
+items exist **only in ClickTo: PDF today**, so they will not appear in a port from Slideshow:
+
+- **Toolbar**: working tools left; status text, then the primary action, then the ⓘ About button
+  on the right. The primary action is the only accent control on the surface.
+- **Options panel** collapsed by default, hand-rolled (a `Button` header with chevron `E70D` and
+  a `Border` body), not an `Expander`.
+- **Empty state** centred: a 48 px glyph, one line of secondary text, one accent button.
+- **Floating bottom stack** overlaid on the content — skipped-files Warning `InfoBar`, success
+  `InfoBar` with Open / Show in folder, error text — so the content never shifts.
+- ★ **Enter** anywhere in the window runs the primary action.
+- ★ **Closing with unsaved changes** asks Save / Don't save / Cancel: handle `AppWindow.Closing`,
+  cancel it, show the dialog, then close.
+- ★ **Window title leads with the source folder** — "Holiday — ClickTo: Images" — because every
+  right-click opens a new window.
+- ★ **Saving writes a sibling temp file, then moves it over the target**, and deletes the empty
+  placeholder the Save picker creates when a save fails.
+- **Data folders are package-aware from day one** (`LocalState` / `TempState` when packaged),
+  copied from Slideshow's `AppDataFolders`. Never raw `%LOCALAPPDATA%`: it is not redirected for
+  a packaged full-trust app and survives uninstall. ClickTo: PDF had to ship a migration for
+  precisely this.
+- **Undo**: 20 steps; a sort, append or multi-item edit counts as one step.
+- **Keyboard**: Ctrl+Z, Delete, R / Shift+R, Ctrl+←/→, Ctrl+A; ←/→ and Esc in the preview
+  overlay. Wire with `AddHandler(KeyDownEvent, …, handledEventsToo: true)` — `GridView` eats
+  some keys first.
+- **Pickers**: a distinct `SettingsIdentifier` each, and never a suggested filename derived from
+  a folder name (the Save dialog then opens that folder instead of saving).
+- **Bad files** become error items with a reason, never a crash. A missing codec names what to
+  install and links to `ms-windows-store://assoc/?FileExt=<ext>`.
+- **Diagnostics**: a daily log, newest 14 kept, never sent anywhere; an unhandled-exception
+  handler that keeps the window alive; About → Open logs folder.
+- **Rating prompt**: `RatingPrompt.RequestOnceAsync` only after a save the user started that had
+  no errors and no skipped files.
+- **Localization from the first button**: every user-facing string — tooltips and
+  `AutomationProperties.Name` included — in `Strings/en-us/Resources.resw`, with
+  `<PRIResource Include="Strings\**\*.resw" />` in the csproj, which is not there by default.
+- **`RELEASE_NOTES.md`** at the repo root, with the entry added **in the same commit as the
+  change**, not at release time.
+- **Extension-list sync test**: the C++ and C# supported-extension lists must match, enforced by
+  a unit test (`SupportedExtensionsSyncTests` in ClickTo: PDF is the model).
+- **Never force-kill the app while testing, and never screenshot the screen.** Graceful close and
+  `PrintWindow(hwnd, hdc, 2)`; `lessons.md` → "Testing the running app safely" has the method.
+
+### 0.4 Where this app deliberately differs
+
+| Difference | Why |
+|---|---|
+| **The document list does reorder** | Unlike ClickTo: Images. Slideshow's reorder and undo code ports directly |
+| **A second large surface in the window** — the read-only extraction preview | It is the user's only chance to catch a bad extraction (§4.5). Still one window |
+| **The merged two-engine voice list is wholly new** | Neither sibling enumerates anything comparable. §4.3 has no code to port |
+| **M0 is a gate and needs a packaged build** | So the scaffold comes first, stays minimal, and the gate runs before any other work (§6) |
+| **Temp audio goes through the package-aware temp folder**, not a literal `%LOCALAPPDATA%` path | §0.3. 100 minutes of audio cannot be held in memory, so this path matters here more than in either sibling |
+
+### 0.5 Before the first Store release
+
+- **`BureauApps`**: add this app to the list in `Bureau.Common` — **shipped apps only, so this
+  happens at release, not during the build** — then move *every* app's submodule pin so all of
+  them list it. It is a four-repo change.
+- **Privacy policy**: a folder in the public `privacy-policies` repo at
+  `<App>/privacy-policy/index.html`, served at
+  `https://the-bureau-of-stuff.github.io/privacy-policies/<App>/privacy-policy/`. That URL is
+  submitted to Partner Center and **must never be renamed afterwards**.
+- **Version** goes to `1.0.0` in **both** `Directory.Build.props` and the manifest; they must
+  move together.
+- **Store identity**: the name is reserved in Partner Center. Read the real Package Name,
+  Publisher, PublisherDisplayName, Package Family Name and Store ID from there and copy them
+  into `family-guide.md` §0 and this app's listing file — never construct them by hand.
+- **`RELEASE_NOTES.md`**: a `1.0.0` "First release on the Microsoft Store" entry, worded to match
+  the listing, dated once the app is live.
+
+---
+
+## 1. Problem statement
+
+Windows has had good-enough offline text-to-speech for a decade, and every mainstream app that
+uses it deliberately withholds the one thing people want: **a file.**
+
+- **Edge Read Aloud** — reads a PDF or web page nicely. Cannot save.
+- **Word Read Aloud** — same. Cannot save.
+- **Narrator** — an accessibility tool, not a converter. Cannot save.
+- **Third-party converters** — overwhelmingly subscription, cloud, or both. You upload the
+  document, they charge per character.
+
+So the actual task — *"turn this 40-page report into an MP3 so I can listen to it on the
+drive"* — has no path on Windows at all, despite the machine being entirely capable of it
+offline. The synthesiser is right there; nothing exposes it to a file.
+
+## 2. Product definition
+
+Select one or more documents in File Explorer → right-click → **Convert to audio** → a window
+opens listing them in order with estimated durations and a voice picker → preview a paragraph →
+Save as MP3, M4A or WAV.
+
+**The honest divergence from the family:** text documents have no meaningful thumbnails, so
+this app's main surface is an **ordered list with a text preview pane**, not the photo grid
+that ClickTo: PDF and ClickTo: Slideshow share. Ordering, culling and the options expander are
+still the shape of the thing; the tiles are not. Do not force a grid where a list is correct.
+
+### Explicit non-goals for v1
+
+- No cloud voices, no accounts, no network. Offline is the product
+- No voice cloning or custom voice training
+- No text editing — extraction is read-only; if the text is wrong, fix the source
+- No translation
+- No transcription (audio → text is the opposite app)
+- No playback library, playlist management, or podcast feed
+
+---
+
+## 3. Architecture
+
+```
+ClickToSpeech.sln
+├── ClickToSpeech.Core/             C# / .NET 8 — extraction, voices, synthesis, encoding
+├── ClickToSpeech.Cli/              C# console — headless convert, the M1 proving ground
+├── ClickToSpeech.App/              C# / .NET 8 / WinUI 3 — document list and save flow
+├── ClickToSpeech.ShellExtension/   C++ (WRL) DLL — IExplorerCommand, launches the app
+└── ClickToSpeech.Package/          Windows Application Packaging Project → MSIX
+```
+
+### 3.1 Technology choices
+
+| Concern | Choice | Licence | Rationale |
+|---|---|---|---|
+| Shell extension | Native C++ (WRL), `IExplorerCommand` | — | Ports ~95% from ClickTo: Slideshow's |
+| Shared chrome | `Bureau.Common` (git submodule) | — | About, diagnostics, theme, title bar, rating prompt, cross-promo |
+| App UI | WinUI 3 (WindowsAppSDK 2.3.1), .NET 8 | — | Same as siblings |
+| TTS — modern voices | `Windows.Media.SpeechSynthesis` | built in | OneCore voices; works in packaged apps |
+| TTS — SAPI5 voices | `System.Speech.Synthesis` | MIT (Microsoft) | **Third-party voices** live here — see §4.3 |
+| Audio encoding | `MediaTranscoder` | built in | WAV → MP3 / M4A, hardware where available |
+| `.docx` text | `DocumentFormat.OpenXml` 3.5.x | MIT (Microsoft) | Already used by ClickTo: Slideshow (3.5.1) |
+| `.pdf` text | `PdfPig` | Apache 2.0 | Pure managed, no native binary, real text extraction |
+
+**Do not** bundle a neural TTS engine (see §8 item 1), and do not add any component that
+requires network access — the "works offline, nothing uploaded" property is the whole pitch and
+one careless dependency destroys it.
+
+---
+
+## 4. Component specs
+
+### 4.1 Shell extension (`ClickToSpeech.ShellExtension`)
+
+Ported from `ClickToSlideshow.ShellExtension`, not `Img2PDF.ShellExtension`: new CLSID, new
+exe name, new title, new extension table.
+
+**Supported extensions:** `.txt .md .rtf .docx .pdf .epub` *(see §4.2 for which are v1)*
+
+**Title** (`GetTitle`): **Convert to audio**, for any selection count. Slideshow's extension
+already uses a fixed title; PDF's switches between Convert and Combine.
+
+**Visibility** comes from Slideshow's `FolderMayContainSupportedFile`, a bounded scan of a
+folder's first 100 entries. PDF's version shows the verb on *every* folder, which would offer
+"Convert to audio" on folders with no documents in them. **Invoke** and the `--list` /
+`--skipped` temp-file contract are the same in both siblings.
+
+### 4.2 Text extraction (`ClickToSpeech.Core`)
+
+| Format | Method | v1 |
+|---|---|---|
+| `.txt` | Read with encoding detection (BOM, then UTF-8, then system codepage) | yes |
+| `.md` | Read, then strip markup — headings become sentences, links read as their text, code fences skipped | yes |
+| `.docx` | `DocumentFormat.OpenXml` — paragraph text in document order, headings retained as structure | yes |
+| `.pdf` | `PdfPig` — text with reading order, page breaks preserved | yes |
+| `.rtf` | Deferred | no |
+| `.epub` | Deferred (zip + XHTML; the natural "audiobook" input) | no |
+
+**Extraction is where this app succeeds or fails, not synthesis.** A PDF whose text extracts
+with running headers, page numbers and hyphenated line breaks produces audio that says "cus-
+tomer" and reads the page number aloud every ninety seconds. Budget real effort for:
+
+- **De-hyphenation** across line breaks
+- **Header/footer suppression** — text repeating at the same position across pages
+- **Page-number suppression**
+- **Column detection**, or at minimum detecting multi-column layout and warning the user
+- **Table and figure caption handling** — usually best skipped, with a spoken marker
+
+Show the extracted text in the preview pane **before** conversion. It is the user's only
+opportunity to notice the extraction went wrong, and it costs nothing to display.
+
+### 4.3 Voices — the dual-engine design
+
+**This is the architectural centrepiece and the reason the app is viable.**
+
+Windows has *two independent* speech systems, and each API sees only its own:
+
+| System | Enumerated by | Registry | Contains |
+|---|---|---|---|
+| **OneCore / "mobile"** | `Windows.Media.SpeechSynthesis` | `HKLM\Software\Microsoft\Speech_OneCore`, `HKCU\...\Speech_Virtual` | Microsoft-signed voices, plus Speech language packs |
+| **SAPI 5** | `System.Speech.Synthesis` | `HKLM\Software\Microsoft\Speech` (and `WOW6432Node`) | The classic Microsoft voices **and every third-party voice the user installs** |
+
+Two consequences that decide the product:
+
+1. **Windows 11's good "natural" voices are Narrator-scoped and are not exposed to
+   `SpeechSynthesizer.AllVoices`.** An entire community project
+   ([NaturalVoiceSAPIAdapter](https://github.com/gexgd0419/NaturalVoiceSAPIAdapter)) exists
+   solely to bridge that gap, which is the clearest possible evidence of the limitation. If we
+   used only the WinRT API, our quality ceiling would be the older Microsoft David/Zira-class
+   voices and reviews would punish us for it.
+
+2. **Third-party SAPI5 voices are a real, mature ecosystem** — CereProc, Acapela, Ivona,
+   eSpeak NG and others install into SAPI5 and appear in the Control Panel's Text-to-Speech
+   page. Supporting SAPI5 means *the user's answer to "I don't like these voices" is to install
+   a better one, and we pick it up automatically.*
+
+**So `ClickToSpeech.Core` defines one `IVoiceProvider` abstraction with two implementations**,
+enumerates both, merges and de-duplicates by name and language, and presents a single list
+tagged by engine. The user never has to learn what OneCore or SAPI mean; they just see more
+voices than any other app offers them.
+
+We bundle no voices and endorse no vendor. The app is a good citizen of whatever the user has
+installed — which also keeps us clear of every TTS licensing question, since a voice the *user*
+installed is licensed to the user.
+
+> **Critical unknown — see M0 in §6.** Whether `System.Speech.Synthesis` (SAPI5, in-process
+> COM) functions inside an **MSIX-packaged** WinUI 3 app is not something to assume. UWP could
+> not use SAPI5 at all; a packaged *full-trust desktop* app is a different case and should be
+> able to, but package identity and COM registration interact in ways that have surprised
+> people before. This is a gate, not a task.
+
+### 4.4 Synthesis pipeline
+
+```
+document → extract text → segment → per-segment synthesis → concatenate → encode → tag
+```
+
+**Segmentation.** Synthesisers have input length limits and long inputs degrade prosody, so
+split on paragraph boundaries, then sentences if a paragraph is still too long. Never split
+mid-sentence.
+
+**SSML, not plain text.** Use `SynthesizeSsmlToStreamAsync` so structure survives into the
+audio: a `<break>` between paragraphs, a longer one at headings, and the heading itself spoken
+at a slightly lower rate. This is the difference between "a computer reading a wall of text"
+and something listenable for forty minutes.
+
+**Concatenation.** Each segment returns a `SpeechSynthesisStream` (WAV). Append PCM into one
+stream — do **not** encode per segment and join the encoded files, which produces audible seams.
+
+**Encoding.** One `MediaTranscoder` pass over the assembled WAV to MP3, M4A or WAV. Bitrate
+preset: Spoken (64 kbps mono) default, Standard (128 kbps), Lossless (WAV).
+
+**Metadata.** Write title from the document filename, artist as the voice name, album as
+"ClickTo: Speech". Trivial, and it makes the file behave properly on a phone.
+
+### 4.5 Main app (`ClickToSpeech.App`)
+
+Single window.
+
+**Document list** — ordered, drag-reorder, remove, undo, sort. Per item: filename, detected
+format, extracted word count, **estimated duration at the current voice and rate**. Multiple
+documents can be converted to one continuous file or one file each.
+
+**Preview pane** — the extracted text of the selected document, scrollable, read-only. Not
+decoration: it is the user's only chance to catch a bad extraction before spending ten minutes
+on synthesis.
+
+**Voice panel** — merged voice list with language and engine tag, rate slider, pitch slider,
+and a **Preview** button that speaks the first paragraph of the selected document with the
+current settings. Preview must be instant; never make someone convert a whole document to find
+out they dislike the voice.
+
+**Runtime estimate** — total estimated audio duration, updating live with rate changes. The
+same "make the consequence visible" idea as ClickTo: Slideshow's runtime bar.
+
+**Options expander:** output format, bitrate preset, one-file-vs-one-per-document, output
+location, naming pattern.
+
+**Progress** must be per-segment with a running "12 min of 47 min" estimate, and must be
+cancellable. A long document takes minutes; a bare spinner is not acceptable at that duration.
+
+---
+
+## 5. Performance requirements
+
+Test set: **a 40-page PDF (~15 000 words)** and a 3 000-word `.docx`.
+
+| Metric | Target |
+|---|---|
+| Window visible after invoke | < 500 ms |
+| Text extracted and previewed, 40-page PDF | < 3 s |
+| Voice list enumerated (both engines) | < 1 s |
+| Preview playback starts | < 800 ms |
+| Full synthesis, 15 000 words (~100 min audio) | ≥ 4× realtime (under 25 min) |
+| Peak memory | < 500 MB |
+
+Implementation notes:
+
+- Synthesis is CPU-bound and single-threaded per engine instance. Parallelising across segments
+  with several synthesiser instances is possible but risks prosody discontinuities at joins —
+  measure before assuming it helps.
+- Do not hold the whole assembled WAV in memory; 100 minutes of 22 kHz 16-bit mono is ~250 MB.
+  Stream to a temp file in the app's **package-aware** temp folder (`TempState` when packaged),
+  centralised as Slideshow does it in `ClickToSlideshow.Core/AppTempFolder.cs`. Not a literal
+  `%LOCALAPPDATA%\Temp\…` path — see §0.3.
+- Cancellation must stop within one segment, and must delete the temp WAV and any partial output.
+
+---
+
+## 6. Build milestones
+
+**Before M0:** the repo, the five projects, the submodule and an empty window come from
+`new-app-checklist.md` §1–§3 (see §0). M0 needs a *packaged* build, so the scaffold has to come
+first — keep it minimal and run the gate before any other Speech work.
+
+**M0 — Voice feasibility spike (throwaway). GATE.**
+In a **packaged WinUI 3 app**, not a console app:
+1. Enumerate `Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices` and print what a
+   clean Windows 11 install actually offers.
+2. Add the `System.Speech` package, enumerate `System.Speech.Synthesis` voices, and confirm
+   SAPI5 works **from inside the MSIX package**.
+3. Synthesise one paragraph through each engine and play it.
+
+*Exit: a merged voice list, and audio from both engines, from a packaged build.*
+**This is a gate.** If SAPI5 does not work when packaged, the app is limited to OneCore voices
+and the "install a better voice" answer disappears — at which point reconsider whether to ship
+at all, because voice quality is the axis reviews will judge. Roughly one day.
+
+**M1 — Core pipeline (`ClickToSpeech.Cli`).**
+Extraction for `.txt` and `.docx`, segmentation, SSML synthesis, concatenation, encode to MP3.
+No UI. *Listen to a full 3 000-word document end to end before building any UI* — seams,
+prosody at paragraph joins and heading handling are what will disappoint, and they are cheap to
+fix now.
+
+**M2 — PDF extraction.**
+`PdfPig` integration plus the de-hyphenation, header/footer and page-number suppression from
+§4.2. Validate against a real report, a real book scan and a two-column paper.
+
+**M3 — WinUI 3 shell.**
+Document list, preview pane, voice panel with instant preview, runtime estimate. Launched
+manually with file paths.
+
+**M4 — Save flow.**
+Options expander, output naming, per-segment progress with time estimate, cancellation,
+metadata tagging, success InfoBar.
+
+**M5 — Shell extension.**
+Port from `ClickToSlideshow.ShellExtension` (§4.1). HKCU registration for dev testing.
+
+**M6 — MSIX packaging.** **Declare no network capability.** That is hygiene, not proof. The
+privacy claim rests on the code containing no networking APIs, because capability declarations
+don't sandbox a `runFullTrust` app.
+
+**M7 — Store readiness.** Listing, screenshots, privacy policy, age rating, WACK.
+
+---
+
+## 7. Acceptance criteria
+
+- [ ] Selecting supported documents shows **Convert to audio** in the Win11 main context menu
+- [ ] Both voice engines enumerate, merge without duplicates, and are tagged by engine
+- [ ] A user-installed third-party SAPI5 voice appears in the list without app changes
+- [ ] Voice preview plays within the §5 budget and reflects rate and pitch changes
+- [ ] Estimated duration is within 10% of the produced audio's actual length
+- [ ] Extracted text is shown before conversion for every supported format
+- [ ] PDF extraction de-hyphenates across line breaks
+- [ ] PDF extraction does not read running headers or page numbers aloud
+- [ ] Paragraph and heading breaks are audible as pauses, not run together
+- [ ] Concatenated output has no audible seam at segment joins
+- [ ] Multiple documents convert to one continuous file or one file each, as chosen
+- [ ] Output metadata (title, artist, album) is populated and shows correctly on a phone
+- [ ] Conversion is cancellable within one segment and leaves no temp or partial files
+- [ ] Source documents are byte-identical after every operation
+- [ ] A document with no extractable text is reported clearly, not as a silent audio file
+- [ ] Package declares no network capability, and the code calls no networking API
+- [ ] Passes Windows App Certification Kit
+
+---
+
+## 8. Deliberately deferred
+
+1. **Local neural voices (Piper and similar).** The obvious answer to voice quality, and the
+   tempting one. Deferred for two reasons: it means shipping or downloading ONNX models —
+   tens to hundreds of MB, which changes the app from "a utility" to "a download" — and
+   **Piper's current repository is GPL-licensed**, which is incompatible with a closed-source
+   Store app. If revisited, check the licence of the specific engine and model set carefully,
+   and treat "bring your own model directory" as more likely viable than bundling.
+2. **M4B audiobook output with chapter marks.** The natural end state for `.epub` and long
+   PDFs, but it needs an MP4 chapter-atom writer that `MediaTranscoder` does not provide.
+3. **`.epub` input.** Zip plus XHTML extraction; the best possible input format for this app
+   and a strong v1.1 candidate.
+4. **`.rtf` input.**
+5. **Per-section voice assignment** — a different voice for quoted passages or headings.
+6. **Pronunciation dictionary** — user-defined SSML `<phoneme>` overrides for names and jargon
+   the synthesiser mangles. Small, and disproportionately appreciated by heavy users.
+7. **Resume an interrupted conversion.**
+
+---
+
+## 9. Store submission notes
+
+- Use ClickTo: Slideshow's `docs/store/` as the template: listing, submission checklist, hero
+  art source. Privacy policies live in the separate `privacy-policies` repo, not in `docs/store/`.
+  Shared conventions and the family identity table are in `Bureau.Common/docs/family-guide.md`.
+- **Lead the listing on offline and free**: no subscription, no account, no upload, no
+  per-character charge. That is the entire competitive frame in this category
+- Say plainly in the listing that voice quality depends on the voices installed in Windows, and
+  link Microsoft's instructions for adding Speech language packs. Setting this expectation up
+  front is the single highest-leverage thing available for avoiding one-star "sounds robotic"
+  reviews
+- Screenshots should show the voice list with several voices visible — choice is the selling point
+- About-box third-party list: System.Speech (MIT), DocumentFormat.OpenXml (MIT), PdfPig
+  (Apache 2.0), plus CommunityToolkit.Mvvm and WIL from the ported app layer and anything
+  `Bureau.Common` brings. Credit what the build actually contains.
+- Age rating answers carry over unchanged
+
+---
+
+## 10. Constraints and cautions
+
+- **Never modify source files.** Documents are opened read-only, always.
+- **Explorer stability.** Wrap everything in the shell extension; fail to no-menu-entry.
+- **No telemetry, no network calls, no auto-update.** Here it is also the product's main claim,
+  and a single network-touching dependency invalidates it.
+- **Voice quality is not fully in our control.** It is set by what the user has installed. Say so
+  in the UI as well as the listing, and make "get more voices" a visible, helpful action rather
+  than something users have to discover.
+- **Bundle no voices.** A voice the user installed is licensed to the user; a voice we ship is
+  our licensing problem.
+- **Extraction quality matters more than synthesis quality.** Most bad output will be bad text,
+  not bad speech. The preview pane exists for exactly this reason — never hide it.
+- **Temp file hygiene.** Assembled WAVs are large. Clean up on cancel, on error, and prune on
+  launch. The closest precedent is Slideshow's `OggAudioTranscoder.PruneStaleCache(TimeSpan)`,
+  an age-based temp-cache prune called from `App.xaml.cs`. `AppLog.PruneOldLogs` only keeps the
+  newest N log files.
+- **Long operations need honest progress.** Minutes of work behind an indeterminate spinner is
+  the most common reason a user kills a process and leaves a bad review.
