@@ -60,6 +60,32 @@ public sealed class LaunchSelectionTests : IDisposable
     }
 
     [Fact]
+    public void ReadAndDeleteFromArgs_ListFileMissing_IsUnreadableWithoutThrowing()
+    {
+        string missing = Path.Combine(_dir, "gone.list");
+
+        LaunchSelection selection = LaunchSelection.ReadAndDeleteFromArgs(["--list", missing]);
+
+        Assert.True(selection.ListUnreadable);
+        Assert.Empty(selection.FilePaths);
+        Assert.IsType<FileNotFoundException>(Assert.Single(selection.ReadFailures));
+    }
+
+    [Fact]
+    public void ReadAndDeleteFromArgs_SkippedFileMissing_StillReadsList()
+    {
+        string list = WriteLines("d.list", @"C:\Docs\Report.pdf");
+        string missing = Path.Combine(_dir, "gone.skipped");
+
+        LaunchSelection selection = LaunchSelection.ReadAndDeleteFromArgs(["--list", list, "--skipped", missing]);
+
+        Assert.False(selection.ListUnreadable);
+        Assert.Equal([@"C:\Docs\Report.pdf"], selection.FilePaths);
+        Assert.Empty(selection.SkippedNames);
+        Assert.Single(selection.ReadFailures);
+    }
+
+    [Fact]
     public void ReadAndDeleteFromArgs_NoListArg_IsEmpty()
     {
         Assert.Same(LaunchSelection.Empty, LaunchSelection.ReadAndDeleteFromArgs([]));

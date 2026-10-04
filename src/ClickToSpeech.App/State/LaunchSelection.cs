@@ -11,8 +11,16 @@ public sealed record LaunchSelection(IReadOnlyList<string> FilePaths, IReadOnlyL
 {
     public static readonly LaunchSelection Empty = new([], []);
 
+    /// <summary>The .list file was named but couldn't be read, so the user's selection is lost.</summary>
+    public bool ListUnreadable { get; init; }
+
+    /// <summary>Why a .list or .skipped file couldn't be read; the caller logs these.</summary>
+    public IReadOnlyList<Exception> ReadFailures { get; init; } = [];
+
     // Both temp files are deleted once read: nothing else cleans that folder, and every
-    // right-click would otherwise leave two files behind.
+    // right-click would otherwise leave two files behind. A file that has gone (a temp sweep) or
+    // can't be opened never throws from here: the window must still open, or a failed right-click
+    // ends in nothing visible.
     public static LaunchSelection ReadAndDeleteFromArgs(IReadOnlyList<string> cmdArgs)
     {
         string? listPath = FindArgValue(cmdArgs, "--list");
@@ -21,10 +29,17 @@ public sealed record LaunchSelection(IReadOnlyList<string> FilePaths, IReadOnlyL
             return Empty;
         }
 
+        var failures = new List<Exception>();
+        string[]? filePaths = TryReadAndDeleteTempFile(listPath, failures);
+
         string? skippedPath = FindArgValue(cmdArgs, "--skipped");
-        string[] filePaths = ReadAndDeleteTempFile(listPath);
-        string[] skippedNames = skippedPath is not null ? ReadAndDeleteTempFile(skippedPath) : [];
-        return new LaunchSelection(filePaths, skippedNames);
+        string[] skippedNames = (skippedPath is not null ? TryReadAndDeleteTempFile(skippedPath, failures) : null) ?? [];
+
+        return new LaunchSelection(filePaths ?? [], skippedNames)
+        {
+            ListUnreadable = filePaths is null,
+            ReadFailures = failures,
+        };
     }
 
     private static string? FindArgValue(IReadOnlyList<string> cmdArgs, string name)
@@ -40,9 +55,19 @@ public sealed record LaunchSelection(IReadOnlyList<string> FilePaths, IReadOnlyL
         return null;
     }
 
-    private static string[] ReadAndDeleteTempFile(string path)
+    private static string[]? TryReadAndDeleteTempFile(string path, List<Exception> failures)
     {
-        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(path, Encoding.UTF8);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failures.Add(ex);
+            return null;
+        }
+
         try
         {
             File.Delete(path);

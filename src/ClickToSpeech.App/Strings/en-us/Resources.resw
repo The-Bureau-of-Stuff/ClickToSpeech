@@ -43,6 +43,9 @@
   <data name="OpenSavedFileButton.Content" xml:space="preserve"><value>Open</value></data>
   <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>
 
+  <!-- Launch failures (App.xaml.cs) -->
+  <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
+
   <!-- Unhandled-exception fallback (App.xaml.cs) -->
   <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
 </root>

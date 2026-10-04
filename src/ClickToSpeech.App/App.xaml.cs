@@ -29,9 +29,17 @@ public partial class App : Application
         AppLog.LogError("UnhandledException", e.Exception);
         e.Handled = true;
 
+        // Before the window exists there is nothing to keep going in: staying alive would leave a
+        // headless process behind every failed right-click, with no way for the user to close it.
+        if (_window is null)
+        {
+            Exit();
+            return;
+        }
+
         try
         {
-            _window?.ShowError(ResourceLoader.GetString("UnexpectedErrorMessage"));
+            _window.ShowError(ResourceLoader.GetString("UnexpectedErrorMessage"));
         }
         catch (Exception)
         {
@@ -56,7 +64,17 @@ public partial class App : Application
         // and when the shell extension activates the package by AUMID. args[0] is the exe path.
         LaunchSelection selection = LaunchSelection.ReadAndDeleteFromArgs(Environment.GetCommandLineArgs()[1..]);
 
+        foreach (Exception failure in selection.ReadFailures)
+        {
+            AppLog.LogError("ReadLaunchTempFile", failure);
+        }
+
         _window = new MainWindow(selection);
+        if (selection.ListUnreadable)
+        {
+            _window.ShowError(ResourceLoader.GetString("LaunchListUnreadableMessage"));
+        }
+
         _window.Activate();
     }
 }
