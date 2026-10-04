@@ -10,6 +10,12 @@ namespace ClickToSpeech.Core;
 /// landed in the real profile folder and survived as leftover garbage), so it has to be asked for
 /// explicitly. Unpackaged runs (dotnet run, CLI, tests) have no package identity and
 /// <see cref="ApplicationData.Current"/> throws there, hence the fallback to ordinary folders.
+/// <para>
+/// The shell extension's launch files (.list/.skipped) are the exception. It runs outside the app
+/// and writes them to a fixed %LOCALAPPDATA%\Temp\ClickToSpeech (app-conventions.md → Shell
+/// extension), so they stay behind after an uninstall. The app deletes each one after reading it,
+/// and nothing else sweeps that folder.
+/// </para>
 /// </summary>
 public static class AppDataFolders
 {
