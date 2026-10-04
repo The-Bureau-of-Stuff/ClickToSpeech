@@ -50,7 +50,13 @@ if (inputPath is null || outputPath is null)
     Console.Error.WriteLine("Usage: ClickToSpeech.Cli --input <document.txt|.docx> --output <output.mp3> [--voice <name>]");
     Console.Error.WriteLine("       ClickToSpeech.Cli --list-voices");
     Console.Error.WriteLine();
-    Console.Error.WriteLine("--voice matches the exact name from --list-voices; without it, the first OneCore voice.");
+    Console.Error.WriteLine("--voice matches the exact name from --list-voices; without it, the first voice listed.");
+    return 1;
+}
+
+if (voices.Count == 0)
+{
+    Console.Error.WriteLine("No voices are installed or enabled in Windows.");
     return 1;
 }
 
