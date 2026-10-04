@@ -282,11 +282,32 @@ We bundle no voices and endorse no vendor. The app is a good citizen of whatever
 installed — which also keeps us clear of every TTS licensing question, since a voice the *user*
 installed is licensed to the user.
 
-> **Critical unknown — see M0 in §6.** Whether `System.Speech.Synthesis` (SAPI5, in-process
-> COM) functions inside an **MSIX-packaged** WinUI 3 app is not something to assume. UWP could
-> not use SAPI5 at all; a packaged *full-trust desktop* app is a different case and should be
-> able to, but package identity and COM registration interact in ways that have surprised
-> people before. This is a gate, not a task.
+> **Gate closed, 2026-10-03: SAPI5 works from inside the MSIX package.** Measured on the
+> installed, signed 0.1.0.0 build launched by app ID from `WindowsApps`, with the reserved
+> package identity:
+>
+> | | OneCore (`Windows.Media.SpeechSynthesis`) | SAPI5 (`System.Speech`) |
+> |---|---|---|
+> | Voices found | 5 (David, Zira, Mark, Catherine, James) in 262 ms | 2 (David Desktop, Zira Desktop) in 39 ms |
+> | One paragraph synthesised | 17.2 s of audio, 16 kHz | 16.5 s of audio, 22.05 kHz |
+>
+> Both played to the end, and SAPI5 also spoke straight to the output device — the path instant
+> preview needs. Merged and de-duplicated, the list came to 5 voices, David and Zira appearing
+> in both engines. Spike on branch `m0-voice-spike`, raw report in `docs/m0-report.txt`.
+
+**Three constraints the gate established, which §4.4 and §4.5 have to respect:**
+
+- **The two engines return different sample rates** — 16 kHz against 22.05 kHz here. Segments
+  from different engines can never be concatenated as-is, and even a single document is at risk
+  if the voice is ever switched mid-run. Resample to one rate for the whole output, decided
+  before synthesis starts, not per segment.
+- **A 64-bit process sees only 64-bit SAPI5 voice registrations.** The app is 64-bit, so a
+  32-bit-only third-party voice will not appear however correctly the user installed it. Worth a
+  line in the listing and in whatever the voice panel says when the list looks short.
+- **Still unproven: that a *third-party* SAPI5 voice shows up.** Only the two in-box Desktop
+  voices were present on the test machine. The whole "install a better voice" promise rests on
+  this, so install one real third-party voice and confirm it enumerates before the listing
+  claims it.
 
 ### 4.4 Synthesis pipeline
 
