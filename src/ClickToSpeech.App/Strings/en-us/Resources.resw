@@ -39,6 +39,10 @@
 
   <!-- Floating bottom stack -->
   <data name="SkippedFilesInfoBar.Title" xml:space="preserve"><value>Some items were skipped</value></data>
+  <data name="SkippedFilesFormat" xml:space="preserve">
+    <value>{0} item(s) skipped: {1}</value>
+    <comment>{0} = count, {1} = comma-separated file names</comment>
+  </data>
   <data name="SaveSuccessInfoBar.Title" xml:space="preserve"><value>Saved</value></data>
   <data name="OpenSavedFileButton.Content" xml:space="preserve"><value>Open</value></data>
   <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>

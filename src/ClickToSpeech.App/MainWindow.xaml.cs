@@ -34,6 +34,15 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId).SetIcon("Assets\\ClickToSpeech.ico");
 
         TitleBarTheme.Follow(this, RootGrid);
+
+        // Items the shell extension left out (unsupported types, folders with no documents). The
+        // .skipped file is already deleted, so this bar is the only record the user gets.
+        if (selection.SkippedNames.Count > 0)
+        {
+            SkippedFilesInfoBar.Message = string.Format(
+                ResourceLoader.GetString("SkippedFilesFormat"), selection.SkippedNames.Count, string.Join(", ", selection.SkippedNames));
+            SkippedFilesInfoBar.IsOpen = true;
+        }
     }
 
     public void ShowError(string message)
