@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+
+  <!-- Name, Publisher and PublisherDisplayName are the Partner Center Product identity values
+       for this app (read 2026-10-02, docs/store/clickto-speech-listing.md); Publisher is per
+       account, so it is the same as the other ClickTo apps'. Publisher must match the dev cert's
+       Subject exactly for Add-AppxPackage to accept a local sideload. Version moves with
+       Directory.Build.props. -->
+  <Identity
+    Name="TheBureauofStuff.ClickToSpeech"
+    Publisher="CN=6ACAA7C7-CCDB-4E63-ABCE-1383DE9B3AE4"
+    Version="0.1.0.0" />
+
+  <Properties>
+    <!-- Must match a name reserved in Partner Center character-for-character, or
+         submission fails identity validation. -->
+    <DisplayName>ClickTo: Speech</DisplayName>
+    <PublisherDisplayName>The Bureau of Stuff</PublisherDisplayName>
+    <Logo>Images\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <!-- Framework-dependent WindowsAppSDK deployment (ClickToSpeech.App.csproj has
+         WindowsAppSDKSelfContained=false): Windows resolves Microsoft.UI.Xaml's WinRT
+         activation through this separately-installed runtime package, not through our own
+         payload or a bootstrap call. Without this, WinUI activation fails at startup with
+         REGDB_E_CLASSNOTREG. -->
+    <PackageDependency Name="Microsoft.WindowsAppRuntime.2" MinVersion="2.3.1.0" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-US" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App"
+      Executable="$targetnametoken$.exe"
+      EntryPoint="$targetentrypoint$">
+      <!-- BackgroundColor is the plate Windows paints behind the Start tile assets. The
+           Square71/150/310 and Wide310x150 images are deliberately glyph-only on
+           transparency so this colour forms the tile; Square44x44 and StoreLogo carry
+           their own plate because they render standalone in the taskbar and Store. -->
+      <uap:VisualElements
+        DisplayName="ClickTo: Speech"
+        Description="Turn documents into audio straight from the right-click menu. Choose a voice, hear it first, and save as MP3. All on your own PC — nothing is ever uploaded."
+        BackgroundColor="#B04F1C"
+        Square150x150Logo="Images\Square150x150Logo.png"
+        Square44x44Logo="Images\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Images\Wide310x150Logo.png"
+          Square71x71Logo="Images\Square71x71Logo.png"
+          Square310x310Logo="Images\Square310x310Logo.png" />
+      </uap:VisualElements>
+
+      <!-- The shell extension's Extensions block (com:SurrogateServer plus desktop5:ItemType
+           for "*" and "Directory", with the com and desktop4/desktop5 namespaces) goes here once
+           its CLSID is assigned — copy it from ClickToSlideshow's manifest, with the Path
+           "ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.dll". -->
+    </Application>
+  </Applications>
+
+  <!-- runFullTrust only. No internetClient: the app makes no network calls, though for a
+       full-trust app that is hygiene, not proof (spec §6 M6) — the proof is the code. -->
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

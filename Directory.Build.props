@@ -1,0 +1,9 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- Bump together with Identity Version in src/ClickToSpeech.Package/Package.appxmanifest
+         (same number plus a trailing .0) — the About box reads this, Add-AppxPackage reads that. -->
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+</Project>

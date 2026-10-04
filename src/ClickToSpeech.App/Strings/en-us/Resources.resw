@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Window -->
+  <data name="WindowTitle" xml:space="preserve"><value>ClickTo: Speech</value></data>
+  <data name="WindowTitleWithFolderFormat" xml:space="preserve">
+    <value>{0} – {1}</value>
+    <comment>{0} = folder name, {1} = app name (WindowTitle)</comment>
+  </data>
+  <data name="AppDescriptionText" xml:space="preserve"><value>Turn documents into audio from File Explorer.</value></data>
+
+  <!-- Toolbar -->
+  <data name="SaveButton.Content" xml:space="preserve"><value>Save&#8230;</value></data>
+  <data name="SaveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save as audio</value></data>
+  <data name="SaveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as audio</value></data>
+  <data name="AboutButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>About ClickTo: Speech</value></data>
+  <data name="AboutButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>About ClickTo: Speech</value></data>
+
+  <!-- Options panel -->
+  <data name="OptionsHeaderText.Text" xml:space="preserve"><value>Options</value></data>
+  <data name="OptionsHeaderButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Options</value></data>
+
+  <!-- Empty state -->
+  <data name="EmptyStateText.Text" xml:space="preserve"><value>Choose documents to turn into audio</value></data>
+  <data name="ChooseDocumentsButton.Content" xml:space="preserve"><value>Choose documents&#8230;</value></data>
+  <data name="ChooseDocumentsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose documents</value></data>
+
+  <!-- Floating bottom stack -->
+  <data name="SkippedFilesInfoBar.Title" xml:space="preserve"><value>Some items were skipped</value></data>
+  <data name="SaveSuccessInfoBar.Title" xml:space="preserve"><value>Saved</value></data>
+  <data name="OpenSavedFileButton.Content" xml:space="preserve"><value>Open</value></data>
+  <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>
+
+  <!-- Unhandled-exception fallback (App.xaml.cs) -->
+  <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
+</root>
