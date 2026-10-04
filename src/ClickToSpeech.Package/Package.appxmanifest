@@ -3,6 +3,9 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
 
@@ -58,10 +61,34 @@
           Square310x310Logo="Images\Square310x310Logo.png" />
       </uap:VisualElements>
 
-      <!-- The shell extension's Extensions block (com:SurrogateServer plus desktop5:ItemType
-           for "*" and "Directory", with the com and desktop4/desktop5 namespaces) goes here once
-           its CLSID is assigned — copy it from ClickToSlideshow's manifest, with the Path
-           "ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.dll". -->
+      <Extensions>
+        <!-- Manifest-based COM registration — no registry writes. Resolves the same CLSID
+             (ClickToSpeech.ShellExtension\Guid.h) to the packaged DLL via a surrogate host
+             process, the standard mechanism for a native shell extension inside an MSIX
+             package. The wapproj puts each project in its own subfolder, hence the Path. -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="ClickTo: Speech Shell Extension">
+              <com:Class Id="C04F5BA5-F164-4831-9300-A7D0CBCDBA70" Path="ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <!-- Type="*" covers files, Type="Directory" covers a directly-selected folder — both
+             point at the same verb/CLSID so GetState remains the sole dynamic decider for
+             mixed or folder selections (spec §4.1). "Directory" is only valid under the
+             desktop5 schema (desktop4:ItemType's Type is restricted to "*" or ".ext"). -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="*">
+              <desktop5:Verb Id="ClickToSpeech" Clsid="C04F5BA5-F164-4831-9300-A7D0CBCDBA70" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="ClickToSpeech" Clsid="C04F5BA5-F164-4831-9300-A7D0CBCDBA70" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
     </Application>
   </Applications>
 

@@ -20,10 +20,16 @@ $ErrorActionPreference = 'Stop'
 $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe'
 $wapproj = Join-Path $PSScriptRoot 'src\ClickToSpeech.Package\ClickToSpeech.Package.wapproj'
 $appProject = Join-Path $PSScriptRoot 'src\ClickToSpeech.App\ClickToSpeech.App.csproj'
+$shellExtension = Join-Path $PSScriptRoot 'src\ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.vcxproj'
 
 # A plain `dotnet build` leaves restore output without the win-x64 target the wapproj needs, and
 # the wapproj then fails NETSDK1047. Never -t:Restore the wapproj itself (NU1201).
 dotnet restore $appProject -r win-x64
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# The shell extension takes WIL as a PackageReference, which the wapproj build doesn't restore for
+# it; restore the vcxproj on its own, or pch.h fails on wil/resource.h (C1083).
+& $msbuild $shellExtension '-t:Restore' '-p:Configuration=Debug' '-p:Platform=x64' '-v:minimal'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $signing = @()

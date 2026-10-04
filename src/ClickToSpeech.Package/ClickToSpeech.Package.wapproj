@@ -61,9 +61,9 @@
       <SkipGetTargetFrameworkProperties>True</SkipGetTargetFrameworkProperties>
       <PublishProfile>Properties\PublishProfiles\win-$(Platform).pubxml</PublishProfile>
     </ProjectReference>
-    <!-- ClickToSpeech.ShellExtension joins the package once its CLSID is assigned (see its
-         Guid.h): <ProjectReference Include="..\ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.vcxproj">
-         with <Project>{BBAC56AE-061F-4499-BD1B-DEB787D2DB1F}</Project>. -->
+    <ProjectReference Include="..\ClickToSpeech.ShellExtension\ClickToSpeech.ShellExtension.vcxproj">
+      <Project>{BBAC56AE-061F-4499-BD1B-DEB787D2DB1F}</Project>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(WapProjPath)\Microsoft.DesktopBridge.targets" />
 </Project>

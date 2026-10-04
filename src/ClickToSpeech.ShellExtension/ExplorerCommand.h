@@ -9,7 +9,7 @@
 // the reference implementation (microsoft/vscode-explorer-command) exactly for that reason.
 // InhibitRoOriginateError avoids pulling in RoOriginateError (runtimeobject.lib) purely for
 // WRL's exception-diagnostics path, which we don't use — matches the reference implementation.
-class __declspec(uuid("PASTE-GUID-2")) ExplorerCommandHandler final
+class __declspec(uuid("C04F5BA5-F164-4831-9300-A7D0CBCDBA70")) ExplorerCommandHandler final
     : public Microsoft::WRL::RuntimeClass<
         Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom | Microsoft::WRL::InhibitRoOriginateError>,
         IExplorerCommand>
