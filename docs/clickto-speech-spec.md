@@ -282,7 +282,7 @@ We bundle no voices and endorse no vendor. The app is a good citizen of whatever
 installed — which also keeps us clear of every TTS licensing question, since a voice the *user*
 installed is licensed to the user.
 
-> **Gate closed, 2026-10-03: SAPI5 works from inside the MSIX package.** Measured on the
+> **Gate closed, 2026-10-04: SAPI5 works from inside the MSIX package.** Measured on the
 > installed, signed 0.1.0.0 build launched by app ID from `WindowsApps`, with the reserved
 > package identity:
 >
@@ -293,7 +293,8 @@ installed is licensed to the user.
 >
 > Both played to the end, and SAPI5 also spoke straight to the output device — the path instant
 > preview needs. Merged and de-duplicated, the list came to 5 voices, David and Zira appearing
-> in both engines. Spike on branch `m0-voice-spike`, raw report in `docs/m0-report.txt`.
+> in both engines. The spike code and its raw report (`docs/m0-report.txt`) exist only on the
+> `m0-voice-spike` branch, which is never merged; neither is on `master`.
 
 **Three constraints the gate established, which §4.4 and §4.5 have to respect:**
 
