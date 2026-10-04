@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -8,9 +7,6 @@ namespace ClickToSpeech.Core.Documents;
 public static partial class PlainTextReader
 {
     private static readonly Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
-    [DllImport("kernel32.dll", ExactSpelling = true)]
-    private static extern uint GetACP();
 
     public static IReadOnlyList<DocumentBlock> ReadBlocks(string path) =>
         SplitParagraphs(Decode(File.ReadAllBytes(path)));
@@ -31,8 +27,9 @@ public static partial class PlainTextReader
         }
         catch (DecoderFallbackException)
         {
+            // Codepage 0 is the system's ANSI codepage once the provider is registered.
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            return Encoding.GetEncoding((int)GetACP()).GetString(bytes);
+            return Encoding.GetEncoding(0).GetString(bytes);
         }
     }
 
