@@ -26,7 +26,7 @@ public sealed class WavFileWriter : IDisposable
 
     public void Write(ReadOnlySpan<short> samples, int sampleRate)
     {
-        // One voice per file makes a mismatch a bug, not a case to resample (spec §4.3).
+        // One voice per file makes a mismatch a bug, not a case to resample (spec §4.3, decided at M1).
         if (sampleRate != SampleRate)
         {
             throw new InvalidDataException($"A segment arrived at {sampleRate} Hz in a {SampleRate} Hz file.");

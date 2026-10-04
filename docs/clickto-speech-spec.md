@@ -299,9 +299,12 @@ installed is licensed to the user.
 **Three constraints the gate established, which §4.4 and §4.5 have to respect:**
 
 - **The two engines return different sample rates** — 16 kHz against 22.05 kHz here. Segments
-  from different engines can never be concatenated as-is, and even a single document is at risk
-  if the voice is ever switched mid-run. Resample to one rate for the whole output, decided
-  before synthesis starts, not per segment.
+  from different engines can never be concatenated as-is. **Decided at M1: one voice per output
+  file, so every segment shares that voice's rate and nothing is resampled.** SAPI5 is always
+  asked for 22.05 kHz 16-bit mono (it converts on request, which covers third-party voices with
+  odd native formats); OneCore keeps its voice's own rate. A segment arriving at a different rate
+  is a bug and fails the conversion. Resampling only becomes necessary if a file ever mixes
+  voices, which v1 does not offer.
 - **A 64-bit process sees only 64-bit SAPI5 voice registrations.** The app is 64-bit, so a
   32-bit-only third-party voice will not appear however correctly the user installed it. Worth a
   line in the listing and in whatever the voice panel says when the list looks short.
@@ -320,10 +323,22 @@ document → extract text → segment → per-segment synthesis → concatenate 
 split on paragraph boundaries, then sentences if a paragraph is still too long. Never split
 mid-sentence.
 
-**SSML, not plain text.** Use `SynthesizeSsmlToStreamAsync` so structure survives into the
-audio: a `<break>` between paragraphs, a longer one at headings, and the heading itself spoken
-at a slightly lower rate. This is the difference between "a computer reading a wall of text"
-and something listenable for forty minutes.
+**Structure must survive into the audio:** a pause between paragraphs, a longer one at headings,
+and the heading itself spoken at a slightly lower rate. This is the difference between "a
+computer reading a wall of text" and something listenable for forty minutes. Text still goes to
+both engines as SSML (`SynthesizeSsmlToStreamAsync` / `SpeakSsml`), but **as decided at M1, the
+pauses and the heading rate are not SSML elements** — do not add `<break>` or `<prosody>`:
+
+- **Pauses are set at segment joins.** There is one segment per paragraph or heading, so every
+  structural pause falls at a join, where the joiner inserts silence up to a target, net of the
+  quiet each engine already pads its clips with (measured: OneCore ~250 ms before and ~740 ms
+  after, SAPI5 ~120 ms and ~780 ms). Targets: 1.3 s between paragraphs, 1.8 s before a heading,
+  1.1 s after one. A paragraph split for length joins with the voice's own sentence pause,
+  measured from the piece before it (0.6 s for OneCore Zira, 0.9 s for SAPI5 David). A
+  `<break>` would stack on top of these.
+- **Heading rate is the engine's own setting** (OneCore `Options.SpeakingRate`, SAPI5 `Rate`),
+  0.9× normal. System.Speech ignores every numeric `<prosody rate>` (measured: "-10%", "0.9" and
+  "-1" left the duration unchanged), and OneCore reads `rate="90%"` as nearly twice as fast.
 
 **Concatenation.** Each segment returns a `SpeechSynthesisStream` (WAV). Append PCM into one
 stream — do **not** encode per segment and join the encoded files, which produces audible seams.
