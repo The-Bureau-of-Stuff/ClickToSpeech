@@ -20,7 +20,7 @@ public sealed class SegmentJoiner(string wavPath) : IDisposable
         {
             int target = segment.ContinuesParagraph && previousSentencePause is int sentencePause
                 ? sentencePause
-                : (int)Math.Round(JoinPauses.Target(segment, previous).TotalSeconds * writer.SampleRate);
+                : (int)Math.Round(JoinPauses.Target(previous, segment).TotalSeconds * writer.SampleRate);
             int existingQuiet = previousTrailingQuiet + JoinPauses.LeadingQuietSamples(clip.Samples);
             silence = Math.Max(0, target - existingQuiet);
             writer.WriteSilence(silence);

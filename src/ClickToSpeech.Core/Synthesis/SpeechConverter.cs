@@ -5,7 +5,9 @@ using ClickToSpeech.Core.Voices;
 namespace ClickToSpeech.Core.Synthesis;
 
 // Where each segment landed in the output, so a listener can jump straight to the joins.
-public sealed record SegmentTiming(SpeechSegment Segment, TimeSpan Start, TimeSpan PauseBefore);
+// SilenceAdded is only what the joiner inserted; the pause heard also includes the engines' own
+// quiet at the clips' ends.
+public sealed record SegmentTiming(SpeechSegment Segment, TimeSpan Start, TimeSpan SilenceAdded);
 
 public sealed record ConversionProgress(int SegmentsDone, int SegmentCount);
 
@@ -45,7 +47,7 @@ public static class SpeechConverter
                     SpeechSegment segment = segments[index];
                     double rate = segment.Kind == BlockKind.Heading ? HeadingRate : 1.0;
                     MonoPcm clip = await provider.SynthesizeSsmlAsync(
-                        voice, Ssml.Speak(segment.Text, voice.Language), rate, cancellationToken);
+                        voice, Ssml.ForText(segment.Text, voice.Language), rate, cancellationToken);
                     timings.Add(joiner.Append(segment, clip));
                     progress?.Report(new ConversionProgress(index + 1, segments.Count));
                 }

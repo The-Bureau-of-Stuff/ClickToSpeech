@@ -8,7 +8,7 @@ namespace ClickToSpeech.Core.Synthesis;
 // so rate is the engine's own setting instead.
 public static class Ssml
 {
-    public static string Speak(string text, string language) =>
+    public static string ForText(string text, string language) =>
         $"<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='{SecurityElement.Escape(language)}'>" +
         $"{SecurityElement.Escape(text)}</speak>";
 }

@@ -22,7 +22,7 @@ public static class JoinPauses
     public static readonly TimeSpan BeforeHeading = TimeSpan.FromSeconds(1.8);
     public static readonly TimeSpan AfterHeading = TimeSpan.FromSeconds(1.1);
 
-    public static TimeSpan Target(SpeechSegment next, SpeechSegment previous) =>
+    public static TimeSpan Target(SpeechSegment previous, SpeechSegment next) =>
         next.ContinuesParagraph ? BetweenSentences
         : next.Kind == BlockKind.Heading ? BeforeHeading
         : previous.Kind == BlockKind.Heading ? AfterHeading

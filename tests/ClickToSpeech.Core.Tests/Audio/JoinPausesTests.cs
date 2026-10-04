@@ -14,10 +14,10 @@ public class JoinPausesTests
     public void Target_PicksThePauseForEachKindOfJoin()
     {
         Assert.Equal(JoinPauses.BetweenParagraphs, JoinPauses.Target(Paragraph, Paragraph));
-        Assert.Equal(JoinPauses.BeforeHeading, JoinPauses.Target(Heading, Paragraph));
+        Assert.Equal(JoinPauses.BeforeHeading, JoinPauses.Target(Paragraph, Heading));
         Assert.Equal(JoinPauses.BeforeHeading, JoinPauses.Target(Heading, Heading));
-        Assert.Equal(JoinPauses.AfterHeading, JoinPauses.Target(Paragraph, Heading));
-        Assert.Equal(JoinPauses.BetweenSentences, JoinPauses.Target(Continuation, Paragraph));
+        Assert.Equal(JoinPauses.AfterHeading, JoinPauses.Target(Heading, Paragraph));
+        Assert.Equal(JoinPauses.BetweenSentences, JoinPauses.Target(Paragraph, Continuation));
     }
 
     [Fact]

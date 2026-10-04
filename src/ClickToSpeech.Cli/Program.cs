@@ -90,7 +90,7 @@ foreach (SegmentTiming timing in timings)
 {
     string text = timing.Segment.Text.Length > 70 ? timing.Segment.Text[..70] + "…" : timing.Segment.Text;
     string kind = timing.Segment.ContinuesParagraph ? "(cont.)" : timing.Segment.Kind.ToString();
-    Console.WriteLine($"{timing.Start:mm\\:ss\\.f}  {timing.PauseBefore.TotalSeconds,5:F2}  {kind,-9}  {text}");
+    Console.WriteLine($"{timing.Start:mm\\:ss\\.f}  {timing.SilenceAdded.TotalSeconds,5:F2}  {kind,-9}  {text}");
 }
 
 return 0;
