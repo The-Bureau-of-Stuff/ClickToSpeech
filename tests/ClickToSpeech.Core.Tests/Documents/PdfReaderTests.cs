@@ -103,6 +103,57 @@ public sealed class PdfReaderTests : IDisposable
     }
 
     [Fact]
+    public void ReadBlocks_RaisedOrdinalSuffix_IsGluedToItsNumber()
+    {
+        // Proportions from the IPCC report's "21st": 0.58 of the size, raised 0.34 em.
+        WritePdf(1, (page, font, _) =>
+        {
+            IReadOnlyList<Letter> number = page.AddText("Early in the 21", Size, new PdfPoint(50, 600), font);
+            IReadOnlyList<Letter> suffix = page.AddText(
+                "st", 5.8, new PdfPoint(number[^1].BoundingBox.Right + 0.5, 603.4), font);
+            page.AddText("century the climate", Size, new PdfPoint(suffix[^1].BoundingBox.Right + 3, 600), font);
+            AddLines(page, font, 50, 600 - Leading, ["changed faster than in any century before it."]);
+        });
+
+        Assert.Equal(
+            "Early in the 21st century the climate changed faster than in any century before it.",
+            Assert.Single(PdfReader.ReadBlocks(path)).Text);
+    }
+
+    [Fact]
+    public void ReadBlocks_OcrHeaderAboveTheText_IsSplitOffAndRemovedAsRunningText()
+    {
+        // An OCR page has no Docstrum blocks; only the gap below the header separates it from the text.
+        string[] bodies = ["The first scanned page has its header above.", "The second scanned page has one too."];
+        WritePdf(bodies.Length, (page, font, index) =>
+        {
+            page.SetTextRenderingMode(TextRenderingMode.Neither);
+            page.AddText("HISTORICAL SKETCH", Size, new PdfPoint(150, 800), font);
+            AddLines(page, font, 50, 720, [bodies[index], "It goes on to a second line of text."]);
+        });
+
+        Assert.Equal(
+            bodies.Select(body => body + " It goes on to a second line of text."),
+            PdfReader.ReadBlocks(path).Select(block => block.Text));
+    }
+
+    [Fact]
+    public void ReadBlocks_OcrSpeckManyLinesTall_IsNotRead()
+    {
+        // A scanned rule or page edge, OCR'd as a capital I as tall as five lines of text.
+        WritePdf(1, (page, font, _) =>
+        {
+            page.SetTextRenderingMode(TextRenderingMode.Neither);
+            AddLines(page, font, 50, 600, ["The scanned text runs down the page", "beside a long printed rule."]);
+            page.AddText("I", 60, new PdfPoint(20, 560), font);
+        });
+
+        Assert.Equal(
+            "The scanned text runs down the page beside a long printed rule.",
+            Assert.Single(PdfReader.ReadBlocks(path)).Text);
+    }
+
+    [Fact]
     public void ReadBlocks_OcrLayerWordsInSmallerRaisedBoxes_AreKeptInPlace()
     {
         // An OCR layer is invisible and sizes each word to its scanned box, so words come out

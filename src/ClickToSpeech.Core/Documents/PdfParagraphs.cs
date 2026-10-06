@@ -65,7 +65,11 @@ public static partial class PdfParagraphs
                 string text = JoinLines(paragraph, joiner);
                 bool runsOn = paragraph == paragraphs[^1] && block.Lines.Count > 1 &&
                     Shortfall(block, paragraph[^1]) < ShortLineFraction;
-                if (output.Count > 0 && ContinuesPrevious(output[^1], text, paragraph.Count))
+                // Only a block's first paragraph can carry on from before a break; a later one was split
+                // from it on purpose, by a bullet, an indent or a short line.
+                bool continues = output.Count > 0 && paragraph == paragraphs[0] &&
+                    ContinuesPrevious(output[^1], text, paragraph.Count);
+                if (continues)
                 {
                     output[^1] = (BlockKind.Paragraph, joiner.Join(output[^1].Text, text), runsOn);
                 }
@@ -125,13 +129,19 @@ public static partial class PdfParagraphs
             return false;
         }
 
-        if (Bullet().IsMatch(line.Text))
+        double shortfall = Shortfall(block, previous);
+        bool previousEnded = shortfall >= ShortLineFraction || SentenceEnd().IsMatch(previous.Text);
+
+        // Only after a line that ended: on a scan, a speck before a word mid-sentence OCRs as a bullet.
+        if (Bullet().IsMatch(line.Text) && previousEnded)
         {
             return true;
         }
 
-        bool indented = line.Left > flushLeft + line.FontSize * IndentEms && line.Left > previous.Left;
-        double shortfall = Shortfall(block, previous);
+        // Indented from the line above too: the lines beside a drop capital are all indented, each a
+        // fraction of a point apart on a scan.
+        double indent = line.FontSize * IndentEms;
+        bool indented = line.Left > flushLeft + indent && line.Left > previous.Left + indent;
         return indented ||
             (shortfall >= ShortLineFraction && SentenceEnd().IsMatch(previous.Text)) ||
             (shortfall >= ListLineFraction && char.IsUpper(line.Text[0]));

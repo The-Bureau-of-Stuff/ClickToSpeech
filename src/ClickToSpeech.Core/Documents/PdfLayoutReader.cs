@@ -121,8 +121,13 @@ public static class PdfLayoutReader
     {
         List<List<Word>> lines = GroupIntoLines(words);
         double[] baselines = lines.Select(line => Median(line.Select(word => word.BoundingBox.Bottom))).ToArray();
-        double lineSpacing = Median(
-            baselines.Zip(baselines.Skip(1), (above, below) => above - below).Where(drop => drop > 0));
+        // The lower middle of the drops: gaps only ever add large ones, and on a short page (a header
+        // and two lines) the upper middle is the header's gap itself.
+        double[] drops = baselines.Zip(baselines.Skip(1), (above, below) => above - below)
+            .Where(drop => drop > 0)
+            .Order()
+            .ToArray();
+        double lineSpacing = drops.Length == 0 ? 0 : drops[(drops.Length - 1) / 2];
 
         var blocks = new List<IReadOnlyList<Word>>();
         var current = new List<Word>();
@@ -142,6 +147,7 @@ public static class PdfLayoutReader
         return blocks;
     }
 
+    // The upper of the middle two for an even count.
     internal static double Median(IEnumerable<double> values)
     {
         double[] sorted = values.Order().ToArray();
@@ -172,7 +178,8 @@ public static class PdfLayoutReader
                 continue;
             }
 
-            bool tight = small.BoundingBox.Left - anchor.BoundingBox.Right < FontSize(anchor) * TightGapEms;
+            bool tight = IsOrdinalSuffix(anchor, small) ||
+                small.BoundingBox.Left - anchor.BoundingBox.Right < FontSize(anchor) * TightGapEms;
             attached[anchor] = attached.GetValueOrDefault(anchor, "") + (tight ? "" : " ") + small.Text;
         }
 
@@ -237,12 +244,12 @@ public static class PdfLayoutReader
         return line?.LastOrDefault(word => word.BoundingBox.Left <= small.BoundingBox.Left);
     }
 
-    private static bool IsFootnoteMarker(Word anchor, Word small)
-    {
-        bool raised = small.BoundingBox.Bottom > anchor.BoundingBox.Bottom + FontSize(anchor) * SuperscriptRiseEms;
-        bool ordinal = char.IsDigit(anchor.Text[^1]) && small.Text.ToLowerInvariant() is "st" or "nd" or "rd" or "th";
-        return raised && !ordinal;
-    }
+    private static bool IsFootnoteMarker(Word anchor, Word small) =>
+        small.BoundingBox.Bottom > anchor.BoundingBox.Bottom + FontSize(anchor) * SuperscriptRiseEms &&
+        !IsOrdinalSuffix(anchor, small);
+
+    private static bool IsOrdinalSuffix(Word anchor, Word small) =>
+        char.IsDigit(anchor.Text[^1]) && small.Text.ToLowerInvariant() is "st" or "nd" or "rd" or "th";
 
     private static bool IsInvisible(Word word) =>
         word.Letters.All(letter => letter.RenderingMode is TextRenderingMode.Neither or TextRenderingMode.NeitherClip);

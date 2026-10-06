@@ -61,6 +61,20 @@ public sealed class PdfParagraphsTests
     }
 
     [Fact]
+    public void Build_LinesBesideADropCapital_StayOneParagraph()
+    {
+        // As OCR'd: the drop capital itself is lost, and its lines jitter a little to the right.
+        IReadOnlyList<DocumentBlock> blocks = Build(Block(
+            Line("EFORE applying the principles arrived at in the last", left: 57.2),
+            Line("chapter to organic beings in a state of nature, we must", left: 61.3),
+            Line("briefly discuss whether these latter are subject to any", left: 61.5),
+            Line("variation. To treat this subject properly, a long catalogue"),
+            Line("of dry facts ought to be given.")));
+
+        Assert.Single(blocks);
+    }
+
+    [Fact]
     public void Build_SentenceEndingAtTheRightEdge_DoesNotEndTheParagraph()
     {
         // Justified text: a sentence that happens to end at the line end is not a paragraph break.
@@ -85,6 +99,45 @@ public sealed class PdfParagraphsTests
             ["The following abbreviations have been used:", "SPM: Summary for Policymakers", "TS: Technical Summary",
                 "Numbers denote specific chapters and sections of a report."],
             blocks.Select(block => block.Text));
+    }
+
+    [Fact]
+    public void Build_BulletedLines_AreSeparateParagraphsWithoutTheirBullets()
+    {
+        IReadOnlyList<DocumentBlock> blocks = Build(Block(
+            Line("Three things matter to anyone who listens to a report:"),
+            Line("• the voice", right: 120),
+            Line("• the pauses between paragraphs", right: 220)));
+
+        Assert.Equal(
+            ["Three things matter to anyone who listens to a report:", "the voice", "the pauses between paragraphs"],
+            blocks.Select(block => block.Text));
+    }
+
+    [Fact]
+    public void Build_BulletMidSentence_IsAScanSpeckNotAList()
+    {
+        IReadOnlyList<DocumentBlock> blocks = Build(Block(
+            Line("acquired would almost necessarily have differed. On the"),
+            Line("• hypothesis of separate acts of creation the whole case"),
+            Line("remains unintelligible.", right: 150)));
+
+        Assert.Equal(
+            "acquired would almost necessarily have differed. On the hypothesis of separate acts of creation the " +
+                "whole case remains unintelligible.",
+            Assert.Single(blocks).Text);
+    }
+
+    [Fact]
+    public void Build_ShortLineEndingInAnEllipsis_EndsTheParagraph()
+    {
+        // Short enough to end a sentence's paragraph, not short enough to end one on a capital alone.
+        IReadOnlyList<DocumentBlock> blocks = Build(Block(
+            Line("The story ran on for some time before the narrator"),
+            Line("simply let it trail away…", right: 220),
+            Line("Then a new paragraph began, as paragraphs do.")));
+
+        Assert.Equal(2, blocks.Count);
     }
 
     [Fact]
