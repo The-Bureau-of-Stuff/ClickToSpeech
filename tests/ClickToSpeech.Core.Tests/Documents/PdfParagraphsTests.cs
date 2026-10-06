@@ -135,8 +135,7 @@ public sealed class PdfParagraphsTests
     private static IReadOnlyList<DocumentBlock> Build(params PdfTextBlock[] blocks) =>
         PdfParagraphs.Build([new PdfPageBlocks(800, blocks)]);
 
-    private static PdfTextBlock Block(params PdfLine[] lines) =>
-        new(lines.Min(line => line.Left), lines.Max(line => line.Right), 100, 200, lines);
+    private static PdfTextBlock Block(params PdfLine[] lines) => new(100, 200, lines);
 
     private static PdfLine Line(string text, double size = Body, double left = Left, double right = Right) =>
         new(text, left, right, size);

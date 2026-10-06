@@ -98,7 +98,7 @@ public sealed class RunningTextFilterTests
         RunningTextFilter.RemoveFrom(pages.Select(blocks => new PdfPageBlocks(PageHeight, blocks)).ToList());
 
     private static PdfTextBlock Block(string text, double bottom) =>
-        new(50, 550, bottom, bottom + 10, [new PdfLine(text, 50, 550, 10)]);
+        new(bottom, bottom + 10, [new PdfLine(text, 50, 550, 10)]);
 
     private static IEnumerable<string> Texts(IEnumerable<PdfPageBlocks> pages) =>
         pages.SelectMany(page => page.Blocks).Select(block => block.Lines[0].Text);

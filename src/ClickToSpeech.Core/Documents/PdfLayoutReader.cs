@@ -11,7 +11,8 @@ public sealed record PdfLine(string Text, double Left, double Right, double Font
 
 // A block of lines the layout analysis grouped together: a paragraph, several paragraphs, a heading,
 // a running header or a column's worth of text. Lines are in reading order.
-public sealed record PdfTextBlock(double Left, double Right, double Bottom, double Top, IReadOnlyList<PdfLine> Lines)
+// Bottom and Top place it in the page margin or not; the lines carry their own horizontal extent.
+public sealed record PdfTextBlock(double Bottom, double Top, IReadOnlyList<PdfLine> Lines)
 {
     public double FontSize => PdfLayoutReader.Median(Lines.Select(line => line.FontSize));
 }
@@ -95,8 +96,6 @@ public static class PdfLayoutReader
             if (lines.Count > 0)
             {
                 pageBlocks.Add(new PdfTextBlock(
-                    block.Min(word => word.BoundingBox.Left),
-                    block.Max(word => word.BoundingBox.Right),
                     block.Min(word => word.BoundingBox.Bottom),
                     block.Max(word => word.BoundingBox.Top),
                     lines));

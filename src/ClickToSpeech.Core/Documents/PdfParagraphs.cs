@@ -189,7 +189,7 @@ public static partial class PdfParagraphs
     [GeneratedRegex(@"^\s*[•▪◦●■‣*]\s+")]
     private static partial Regex Bullet();
 
-    [GeneratedRegex(@"[.!?:;][""”’')\]]*\s*$")]
+    [GeneratedRegex(@"[.!?…:;][""”’')\]]*\s*$")]
     private static partial Regex SentenceEnd();
 
     [GeneratedRegex(@"\s+([,.;:!?)\]])")]
