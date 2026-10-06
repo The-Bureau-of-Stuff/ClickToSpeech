@@ -231,7 +231,7 @@ folder's first 100 entries. PDF's version shows the verb on *every* folder, whic
 | `.txt` | Read with encoding detection (BOM, then UTF-8, then system codepage) | yes |
 | `.md` | Read, then strip markup — headings become sentences, links read as their text, code fences skipped | yes |
 | `.docx` | `DocumentFormat.OpenXml` — paragraph text in document order, headings retained as structure | yes |
-| `.pdf` | `PdfPig` — text with reading order, page breaks preserved | yes |
+| `.pdf` | `PdfPig` — text with reading order; a paragraph split by a page break is rejoined | yes |
 | `.rtf` | Deferred | no |
 | `.epub` | Deferred (zip + XHTML; the natural "audiobook" input) | no |
 
@@ -271,6 +271,9 @@ opportunity to notice the extraction went wrong, and it costs nothing to display
 - **Footnotes, chart labels and captions are skipped silently.** Text under 0.85× the body size
   is dropped line by line; a block starting "Figure n." / "Table n:" is dropped. The "spoken
   marker" above is not done: a marker per figure was judged worse to listen to than nothing.
+- **Page breaks are not kept.** A paragraph cut by a page or column break is joined back into one,
+  and `DocumentBlock` carries no page number, so the preview shows none. A pause at every page
+  turn would fall mid-sentence.
 - **Columns are read in order, not warned about.** Reading order handled the two-column paper,
   so no multi-column warning exists.
 - **Not handled: tables.** A table is read cell by cell, row by row, and a paragraph that runs
