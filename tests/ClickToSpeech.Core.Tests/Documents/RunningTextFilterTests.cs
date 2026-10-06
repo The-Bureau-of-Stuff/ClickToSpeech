@@ -12,7 +12,6 @@ public sealed class RunningTextFilterTests
     [Fact]
     public void RemoveFrom_HeaderRepeatedOnEveryPage_IsRemovedWhateverItsPageNumber()
     {
-        // Over eight words, so only the repetition can mark it, not the page number in it.
         const string header = "The Bureau of Stuff annual report to its members, page";
         IReadOnlyList<PdfPageBlocks> pages = RemoveFrom(
             [Block($"{header} 1", HeaderY), Block("First page body.", BodyY)],
@@ -63,6 +62,49 @@ public sealed class RunningTextFilterTests
             [Block("12", HeaderY), Block("THE ORIGIN OF SPECIES", HeaderY), Block("Body.", BodyY)]);
 
         Assert.Equal(["Body."], Texts(pages));
+    }
+
+    [Fact]
+    public void RemoveFrom_HeaderWithItsPageNumberOnTwoPages_IsRemoved()
+    {
+        IReadOnlyList<PdfPageBlocks> pages = RemoveFrom(
+            [Block("12 HISTORICAL SKETCH", HeaderY), Block("One.", BodyY)],
+            [Block("HISTORICAL SKETCH 13", HeaderY), Block("Two.", BodyY)]);
+
+        Assert.Equal(["One.", "Two."], Texts(pages));
+    }
+
+    [Fact]
+    public void RemoveFrom_HeadersThatEachAppearOnceWithTheirPageNumber_AreRemoved()
+    {
+        // A book whose section headers change every page: only the page numbers show they are headers.
+        IReadOnlyList<PdfPageBlocks> pages = RemoveFrom(
+            [Block("82 ORIGIN OF SPECIES", HeaderY), Block("One.", BodyY)],
+            [Block("NATURE OF THE CHECKS 83", HeaderY), Block("Two.", BodyY)],
+            [Block("84 STRUGGLE FOR LIFE", HeaderY), Block("Three.", BodyY)]);
+
+        Assert.Equal(["One.", "Two.", "Three."], Texts(pages));
+    }
+
+    [Fact]
+    public void RemoveFrom_NumberedHeadingInADocumentWithKnownPageNumbers_IsKept()
+    {
+        IReadOnlyList<PdfPageBlocks> pages = RemoveFrom(
+            [Block("Chapter 7", HeaderY), Block("One.", BodyY), Block("1", FooterY)],
+            [Block("Two.", BodyY), Block("2", FooterY)],
+            [Block("Three.", BodyY), Block("3", FooterY)]);
+
+        Assert.Equal(["Chapter 7", "One.", "Two.", "Three."], Texts(pages));
+    }
+
+    [Theory]
+    [InlineData("2. Related Work")]
+    [InlineData("Chapter 4")]
+    public void RemoveFrom_NumberedHeadingAtTheTopOfAColumnOnce_IsKept(string heading)
+    {
+        IReadOnlyList<PdfPageBlocks> pages = RemoveFrom([Block(heading, HeaderY), Block("Body.", BodyY)]);
+
+        Assert.Equal([heading, "Body."], Texts(pages));
     }
 
     [Fact]

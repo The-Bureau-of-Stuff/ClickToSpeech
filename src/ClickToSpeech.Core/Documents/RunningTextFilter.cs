@@ -8,9 +8,13 @@ namespace ClickToSpeech.Core.Documents;
 //
 // A margin block is running text when it:
 // - is a page number on its own ("12", "Page 3 of 40", "- iv -");
-// - is a short line with a page number in it ("12 HISTORICAL SKETCH", "Annual Report | 7");
+// - starts or ends with that page's printed number ("83 NATURE OF THE CHECKS"), however rarely
+//   its words appear;
 // - shares its line with a page-number block, as a book's header does when OCR splits it;
-// - repeats on several pages, numbers and word order aside.
+// - repeats on another page, numbers and word order aside ("12 HISTORICAL SKETCH").
+//
+// Any number in a margin line is not enough: "2. Related Work" or "Chapter 4" at the top of a
+// column is a heading. Only the page's own number marks a header.
 public static partial class RunningTextFilter
 {
     private const double MarginFraction = 0.12;
@@ -19,7 +23,9 @@ public static partial class RunningTextFilter
     // with each section, so a short section's header appears on only two pages.
     private const int MinRepeats = 2;
 
-    private const int MaxNumberedHeaderWords = 8;
+    // Printed page numbers run at a fixed offset from the PDF's page order. An offset seen on this
+    // many pages is the document's numbering; a heading's number matches it only by coincidence.
+    private const int MinOffsetPages = 3;
 
     public static IReadOnlyList<PdfPageBlocks> RemoveFrom(IReadOnlyList<PdfPageBlocks> pages)
     {
@@ -32,16 +38,32 @@ public static partial class RunningTextFilter
         // that with every page number.
         bool IsRepeated(string signature) => signature.Length > 0 && pagesWithMarginText[signature] >= MinRepeats;
 
+        // A front matter numbered separately from the body has an offset of its own, so every
+        // offset common enough counts, not only the most common one.
+        HashSet<int> pageNumberOffsets = pages
+            .SelectMany((page, index) => page.Blocks
+                .Where(block => IsInMargin(block, page.Height) && block.Lines.Count == 1)
+                .SelectMany(block => EdgeNumbers(block.Lines[0].Text))
+                .Select(number => number - index)
+                .Distinct())
+            .GroupBy(offset => offset)
+            .Where(group => group.Count() >= MinOffsetPages)
+            .Select(group => group.Key)
+            .ToHashSet();
+
         return pages
-            .Select(page =>
+            .Select((page, index) =>
             {
                 List<PdfTextBlock> pageNumbers = page.Blocks
                     .Where(block => IsInMargin(block, page.Height) && IsPageNumber(block))
                     .ToList();
+                bool CarriesPageNumber(PdfTextBlock block) =>
+                    block.Lines.Count == 1 &&
+                    EdgeNumbers(block.Lines[0].Text).Any(number => pageNumberOffsets.Contains(number - index));
                 bool IsRunningText(PdfTextBlock block) =>
                     IsInMargin(block, page.Height) &&
                     (pageNumbers.Contains(block) ||
-                        IsNumberedHeader(block) ||
+                        CarriesPageNumber(block) ||
                         pageNumbers.Any(number => SharesLine(block, number)) ||
                         IsRepeated(Signature(block)));
 
@@ -56,11 +78,21 @@ public static partial class RunningTextFilter
     private static bool IsPageNumber(PdfTextBlock block) =>
         block.Lines.Count == 1 && PageNumber().IsMatch(block.Lines[0].Text);
 
-    // Arabic numbers only: "CHAPTER IV" at the top of a page is a heading to keep.
-    private static bool IsNumberedHeader(PdfTextBlock block) =>
-        block.Lines.Count == 1 &&
-        block.Lines[0].Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= MaxNumberedHeaderWords &&
-        ArabicNumber().IsMatch(block.Lines[0].Text);
+    // A bare number opening or closing the line: "12 HISTORICAL SKETCH", "SUMMARY 83". Not "2." of
+    // "2. Related Work", which is a section number.
+    private static IEnumerable<int> EdgeNumbers(string line)
+    {
+        string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length > 0 && BareNumber().IsMatch(tokens[0]))
+        {
+            yield return int.Parse(tokens[0]);
+        }
+
+        if (tokens.Length > 1 && BareNumber().IsMatch(tokens[^1]))
+        {
+            yield return int.Parse(tokens[^1]);
+        }
+    }
 
     private static bool SharesLine(PdfTextBlock block, PdfTextBlock pageNumber) =>
         block.Lines.Count == 1 && block.Bottom < pageNumber.Top && pageNumber.Bottom < block.Top;
@@ -78,8 +110,8 @@ public static partial class RunningTextFilter
     [GeneratedRegex(@"^\W*(page\s+)?(\d+|[ivxlcdm]+)(\s+(of|/)\s+\d+)?\W*$", RegexOptions.IgnoreCase)]
     private static partial Regex PageNumber();
 
-    [GeneratedRegex(@"(?<![\d.,])\d{1,4}(?![\d.,]*\d)")]
-    private static partial Regex ArabicNumber();
+    [GeneratedRegex(@"^\d{1,4}$")]
+    private static partial Regex BareNumber();
 
     [GeneratedRegex(@"\p{L}+")]
     private static partial Regex Word();
