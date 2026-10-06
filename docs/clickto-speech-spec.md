@@ -248,6 +248,38 @@ tomer" and reads the page number aloud every ninety seconds. Budget real effort 
 Show the extracted text in the preview pane **before** conversion. It is the user's only
 opportunity to notice the extraction went wrong, and it costs nothing to display.
 
+**Decided at M2, the PDF reader** (`PdfReader` → `PdfLayoutReader` → `RunningTextFilter` →
+`PdfParagraphs`, de-hyphenation in `LineJoiner`):
+
+- **Two layout paths.** Typeset text goes through PdfPig's Docstrum blocks and unsupervised
+  reading order, which reads two columns in turn whatever order the file wrote them. A scan's
+  OCR layer (all text invisible) skips Docstrum, which splits jittered OCR words into blocks by
+  size. The OCR engine's content order is trusted there instead, with blocks split where the text
+  climbs back up or drops clearly more than the page's usual line spacing. **No OCR is done**: a
+  scan with no text layer gives no text, and `SpeechConverter` reports it as such.
+- **Lines come from content order** (`page.Letters`, not `GetWords`, which sorts by baseline),
+  never Docstrum's lines, which split a skewed line out of order. Subscripts and superscripts
+  are placed by position, because typesetters write them after the line: a tight small word is
+  glued on (CO2, 21st), and a raised one that isn't an ordinal is a footnote marker and dropped.
+- **Running text** is removed only from the top or bottom 12% of a page. It is a page number,
+  a short line with a number in it, a line shared with a page number, or margin text repeated on
+  two or more pages, ignoring numbers, word order and one- or two-letter words (OCR's misreads
+  of page numbers).
+- **De-hyphenation uses the document as its dictionary.** A line-end break is joined if the
+  whole word appears elsewhere, and kept if the hyphenated form does or both halves are words of
+  their own; otherwise it is joined. Fragments either side of a break never count as words.
+- **Footnotes, chart labels and captions are skipped silently.** Text under 0.85× the body size
+  is dropped line by line; a block starting "Figure n." / "Table n:" is dropped. The "spoken
+  marker" above is not done: a marker per figure was judged worse to listen to than nothing.
+- **Columns are read in order, not warned about.** Reading order handled the two-column paper,
+  so no multi-column warning exists.
+- **Not handled: tables.** A table is read cell by cell, row by row, and a paragraph that runs
+  into a table can take its first row with it. Detecting and skipping tables is open work.
+
+Validated on 2026-10-06 against an IPCC report (42 pages: running header, page numbers, side
+tab, footnotes, infographics), a two-column CVPR paper, and Internet Archive's OCR'd scan of
+*The Origin of Species* (568 pages, extracted in about 3 s).
+
 ### 4.3 Voices — the dual-engine design
 
 **This is the architectural centrepiece and the reason the app is viable.**
