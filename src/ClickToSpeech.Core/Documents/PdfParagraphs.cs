@@ -9,6 +9,10 @@ namespace ClickToSpeech.Core.Documents;
 // Text clearly smaller is a footnote, a chart label or a figure's tick marks; read aloud in the
 // middle of the text it interrupts, so it is skipped, as are figure and table captions. Text
 // clearly larger, and short, is a heading.
+//
+// This holds for a scan's OCR layer too. Its sizes are noise word by word, which is why the layout
+// reader ignores them there, but a line's median still follows the printed type: on Internet
+// Archive's Origin of Species this rule drops the footnotes and the index and no body line.
 public static partial class PdfParagraphs
 {
     private const double SmallTextRatio = 0.85;
