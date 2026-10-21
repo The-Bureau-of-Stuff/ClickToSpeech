@@ -82,6 +82,7 @@
     <ClInclude Include="SupportedExtensions.h" />
     <ClInclude Include="ExplorerCommand.h" />
     <ClInclude Include="Registration.h" />
+    <ClInclude Include="ModulePath.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp">
@@ -90,6 +91,7 @@
     <ClCompile Include="dllmain.cpp" />
     <ClCompile Include="ExplorerCommand.cpp" />
     <ClCompile Include="Registration.cpp" />
+    <ClCompile Include="ModulePath.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="ClickToSpeech.ShellExtension.def" />

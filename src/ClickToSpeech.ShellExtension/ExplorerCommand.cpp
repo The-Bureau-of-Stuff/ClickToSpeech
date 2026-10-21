@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ExplorerCommand.h"
+#include "ModulePath.h"
 #include "SupportedExtensions.h"
 
 #include <appmodel.h>
@@ -10,22 +11,6 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-    // This DLL's own path — used both to find the sibling app exe and, during registration, to
-    // point InprocServer32 at the right file. Explorer loads this DLL in-proc, so
-    // GetModuleHandleExW against a static address inside this module always resolves to it.
-    std::filesystem::path GetThisModulePath()
-    {
-        HMODULE module = nullptr;
-        GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&GetThisModulePath),
-            &module);
-
-        wchar_t path[MAX_PATH];
-        DWORD length = GetModuleFileNameW(module, path, static_cast<DWORD>(std::size(path)));
-        return std::filesystem::path(std::wstring(path, length));
-    }
-
     // Two valid layouts: the unpackaged dev-test convention copies the app exe directly
     // alongside this DLL (flat); the packaged MSIX layout puts each project reference in
     // its own subfolder under a shared package root, so the exe is a sibling *folder* away

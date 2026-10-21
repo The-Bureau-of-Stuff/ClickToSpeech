@@ -1,22 +1,10 @@
 #include "pch.h"
 #include "Registration.h"
 #include "Guid.h"
+#include "ModulePath.h"
 
 namespace
 {
-    std::filesystem::path GetThisModulePath()
-    {
-        HMODULE module = nullptr;
-        GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&GetThisModulePath),
-            &module);
-
-        wchar_t path[MAX_PATH];
-        DWORD length = GetModuleFileNameW(module, path, static_cast<DWORD>(std::size(path)));
-        return std::filesystem::path(std::wstring(path, length));
-    }
-
     LSTATUS SetStringValue(HKEY key, const wchar_t* valueName, const std::wstring& value)
     {
         DWORD sizeInBytes = static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
