@@ -3,8 +3,6 @@ using System.Text;
 using ClickToSpeech.Core.Documents;
 using ClickToSpeech.Core.Synthesis;
 using ClickToSpeech.Core.Voices;
-using DocumentFormat.OpenXml.Packaging;
-using UglyToad.PdfPig.Core;
 
 // The headless proving ground for the conversion pipeline (spec §6 M1). Prints where every segment
 // starts in the output, so the joins can be found and listened to directly. --text prints the
@@ -48,7 +46,7 @@ if (printText && inputPath is not null)
             Console.WriteLine();
         }
     }
-    catch (Exception ex) when (IsUnreadableDocument(ex))
+    catch (Exception ex) when (DocumentReader.IsUnreadableDocument(ex))
     {
         Console.Error.WriteLine($"Extraction failed: {ex.Message}");
         return 1;
@@ -57,15 +55,12 @@ if (printText && inputPath is not null)
     return 0;
 }
 
-using var oneCore = new OneCoreVoiceProvider();
-using var sapi = new SapiVoiceProvider();
-var voices = new List<(IVoiceProvider Provider, Voice Voice)>();
-voices.AddRange(oneCore.ListVoices().Select(voice => ((IVoiceProvider)oneCore, voice)));
-voices.AddRange(sapi.ListVoices().Select(voice => ((IVoiceProvider)sapi, voice)));
+using var engines = new SpeechEngines();
+IReadOnlyList<Voice> voices = engines.ListVoices();
 
 if (listVoices)
 {
-    foreach ((_, Voice voice) in voices)
+    foreach (Voice voice in voices)
     {
         Console.WriteLine($"{voice.Engine,-8} {voice.Language,-6} {voice.Name}");
     }
@@ -90,10 +85,10 @@ if (voices.Count == 0)
     return 1;
 }
 
-(IVoiceProvider provider, Voice chosen) = voiceName is null
+Voice? chosen = voiceName is null
     ? voices[0]
-    : voices.FirstOrDefault(entry => entry.Voice.Name.Equals(voiceName, StringComparison.OrdinalIgnoreCase));
-if (provider is null)
+    : voices.FirstOrDefault(voice => voice.Name.Equals(voiceName, StringComparison.OrdinalIgnoreCase));
+if (chosen is null)
 {
     Console.Error.WriteLine($"No voice named '{voiceName}'. Run with --list-voices to see them.");
     return 1;
@@ -108,9 +103,15 @@ IReadOnlyList<SegmentTiming> timings;
 try
 {
     timings = await SpeechConverter.ConvertToMp3Async(
-        inputPath, outputPath, provider, chosen, progress, CancellationToken.None);
+        inputPath,
+        outputPath,
+        engines.ProviderFor(chosen),
+        chosen,
+        new VoiceSettings(),
+        progress,
+        CancellationToken.None);
 }
-catch (Exception ex) when (IsUnreadableDocument(ex) || ex is InvalidOperationException)
+catch (Exception ex) when (DocumentReader.IsUnreadableDocument(ex) || ex is InvalidOperationException)
 {
     Console.Error.WriteLine();
     Console.Error.WriteLine($"Conversion failed: {ex.Message}");
@@ -129,7 +130,3 @@ foreach (SegmentTiming timing in timings)
 }
 
 return 0;
-
-static bool IsUnreadableDocument(Exception ex) =>
-    ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException
-        or FileFormatException or OpenXmlPackageException or PdfDocumentFormatException;

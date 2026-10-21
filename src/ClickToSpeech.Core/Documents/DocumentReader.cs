@@ -1,8 +1,13 @@
+using DocumentFormat.OpenXml.Packaging;
+using UglyToad.PdfPig.Core;
+
 namespace ClickToSpeech.Core.Documents;
 
 public static class DocumentReader
 {
-    // .md follows (spec §4.2).
+    // .md follows (spec §4.2); the shell extension's list already has it.
+    public static readonly IReadOnlyList<string> SupportedExtensions = [".txt", ".docx", ".pdf"];
+
     public static IReadOnlyList<DocumentBlock> ReadBlocks(string path) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
@@ -11,4 +16,10 @@ public static class DocumentReader
             ".pdf" => PdfReader.ReadBlocks(path),
             _ => throw new NotSupportedException($"'{Path.GetFileName(path)}' is not a supported document type."),
         };
+
+    // What ReadBlocks throws for a document it can't read, as opposed to a bug: the file is gone,
+    // locked or unreadable, damaged, or not what its extension says.
+    public static bool IsUnreadableDocument(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException
+            or FileFormatException or OpenXmlPackageException or PdfDocumentFormatException;
 }

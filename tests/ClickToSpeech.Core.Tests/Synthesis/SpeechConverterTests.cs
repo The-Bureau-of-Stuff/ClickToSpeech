@@ -33,7 +33,8 @@ public sealed class SpeechConverterTests : IDisposable
         var provider = new FakeProvider(onSecondCall: () => throw new InvalidOperationException("engine failed"));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            SpeechConverter.ConvertToMp3Async(documentPath, mp3Path, provider, FakeVoice, null, CancellationToken.None));
+            SpeechConverter.ConvertToMp3Async(
+                documentPath, mp3Path, provider, FakeVoice, new VoiceSettings(), null, CancellationToken.None));
 
         Assert.Equal(tempFilesBefore, TempFiles());
         Assert.Equal([1, 2, 3], File.ReadAllBytes(mp3Path));
@@ -47,7 +48,8 @@ public sealed class SpeechConverterTests : IDisposable
         var provider = new FakeProvider(onFirstCall: cancellation.Cancel);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            SpeechConverter.ConvertToMp3Async(documentPath, mp3Path, provider, FakeVoice, null, cancellation.Token));
+            SpeechConverter.ConvertToMp3Async(
+                documentPath, mp3Path, provider, FakeVoice, new VoiceSettings(), null, cancellation.Token));
 
         Assert.Equal(tempFilesBefore, TempFiles());
         Assert.Equal([1, 2, 3], File.ReadAllBytes(mp3Path));

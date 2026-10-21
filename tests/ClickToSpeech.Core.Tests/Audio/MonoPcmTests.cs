@@ -27,4 +27,16 @@ public class MonoPcmTests
         Assert.Equal([1, -1], pcm.Samples);
         Assert.Equal(16000, pcm.SampleRate);
     }
+
+    // The preview plays this from memory; a wrong data length or offset would drop or garble audio.
+    [Fact]
+    public void ToWav_ReadsBackAsTheSameClip()
+    {
+        var clip = new MonoPcm(22050, [0, 1, -1, short.MaxValue, short.MinValue]);
+
+        MonoPcm read = MonoPcm.FromWav(clip.ToWav());
+
+        Assert.Equal(22050, read.SampleRate);
+        Assert.Equal(clip.Samples, read.Samples);
+    }
 }

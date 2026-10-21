@@ -23,6 +23,7 @@ public static class SpeechConverter
         string mp3Path,
         IVoiceProvider provider,
         Voice voice,
+        VoiceSettings settings,
         IProgress<ConversionProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -45,9 +46,9 @@ public static class SpeechConverter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     SpeechSegment segment = segments[index];
-                    double rate = segment.Kind == BlockKind.Heading ? HeadingRate : 1.0;
+                    double rate = segment.Kind == BlockKind.Heading ? settings.Rate * HeadingRate : settings.Rate;
                     MonoPcm clip = await provider.SynthesizeSsmlAsync(
-                        voice, Ssml.ForText(segment.Text, voice.Language), rate, cancellationToken);
+                        voice, Ssml.ForText(segment.Text, voice.Language, settings.Pitch), rate, cancellationToken);
                     timings.Add(joiner.Append(segment, clip));
                     progress?.Report(new ConversionProgress(index + 1, segments.Count));
                 }

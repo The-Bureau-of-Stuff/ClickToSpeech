@@ -17,6 +17,10 @@ public sealed class SapiVoiceProvider : IVoiceProvider, IDisposable
 
     private readonly SpeechSynthesizer synthesizer = new();
 
+    // Each call selects its voice and rate on the one synthesiser before speaking, so the app's
+    // preview, measuring and converting must take turns (OneCoreVoiceProvider has the same gate).
+    private readonly object oneCallAtATime = new();
+
     public IReadOnlyList<Voice> ListVoices() =>
         synthesizer.GetInstalledVoices()
             .Where(installed => installed.Enabled)
@@ -28,23 +32,31 @@ public sealed class SapiVoiceProvider : IVoiceProvider, IDisposable
         Voice voice, string ssml, double speakingRate, CancellationToken cancellationToken) =>
         Task.Run(() =>
         {
-            synthesizer.SelectVoice(voice.Id);
-            synthesizer.Rate = Math.Clamp((int)Math.Round(Math.Log(speakingRate) / RateStepFactor), -10, 10);
-
-            using var pcm = new MemoryStream();
-            synthesizer.SetOutputToAudioStream(
-                pcm, new SpeechAudioFormatInfo(SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
-            try
+            lock (oneCallAtATime)
             {
-                synthesizer.SpeakSsml(ssml);
+                return Synthesize(voice, ssml, speakingRate);
             }
-            finally
-            {
-                synthesizer.SetOutputToNull();
-            }
-
-            return MonoPcm.FromRawBytes(SampleRate, pcm.ToArray());
         }, cancellationToken);
 
     public void Dispose() => synthesizer.Dispose();
+
+    private MonoPcm Synthesize(Voice voice, string ssml, double speakingRate)
+    {
+        synthesizer.SelectVoice(voice.Id);
+        synthesizer.Rate = Math.Clamp((int)Math.Round(Math.Log(speakingRate) / RateStepFactor), -10, 10);
+
+        using var pcm = new MemoryStream();
+        synthesizer.SetOutputToAudioStream(
+            pcm, new SpeechAudioFormatInfo(SampleRate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+        try
+        {
+            synthesizer.SpeakSsml(ssml);
+        }
+        finally
+        {
+            synthesizer.SetOutputToNull();
+        }
+
+        return MonoPcm.FromRawBytes(SampleRate, pcm.ToArray());
+    }
 }
