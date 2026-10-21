@@ -235,19 +235,21 @@ public partial class MainViewModel : ObservableObject
 
     private async Task ReadAsync(DocumentItem item)
     {
-        // Checked first because the readers disagree on how they report it: PdfPig throws
-        // InvalidOperationException ("No file exists at"), which would be logged as a bug.
-        if (!File.Exists(item.SourcePath))
-        {
-            item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
-            return;
-        }
-
         await _readSemaphore.WaitAsync();
         try
         {
-            IReadOnlyList<DocumentBlock> blocks = await Task.Run(() => DocumentReader.ReadBlocks(item.SourcePath));
-            if (blocks.Count == 0)
+            // Null when the file has gone. Checked after this document's turn to read comes, not
+            // before it waits, and off the UI thread, where a share that has gone offline can
+            // block for seconds. Checked at all because the readers disagree on how they report
+            // it: PdfPig throws InvalidOperationException ("No file exists at"), which would be
+            // logged as a bug.
+            IReadOnlyList<DocumentBlock>? blocks = await Task.Run(
+                () => File.Exists(item.SourcePath) ? DocumentReader.ReadBlocks(item.SourcePath) : null);
+            if (blocks is null)
+            {
+                item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
+            }
+            else if (blocks.Count == 0)
             {
                 item.ApplyError(AppStrings.Get(
                     Path.GetExtension(item.SourcePath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
@@ -263,7 +265,9 @@ public partial class MainViewModel : ObservableObject
         {
             // An unreadable file is an error row, never a crash (app-conventions.md → Bad files);
             // anything else a reader throws is logged as the bug it is, but still costs only that row.
-            if (DocumentReader.IsUnreadableDocument(ex))
+            // The file can still go between the check above and the read.
+            bool missing = !File.Exists(item.SourcePath);
+            if (missing || DocumentReader.IsUnreadableDocument(ex))
             {
                 AppLog.LogWarning("ReadAsync", $"{item.FileName}: {ex}");
             }
@@ -272,7 +276,7 @@ public partial class MainViewModel : ObservableObject
                 AppLog.LogError("ReadAsync", ex);
             }
 
-            item.ApplyError(DescribeReadError(ex));
+            item.ApplyError(missing ? AppStrings.Get("DocumentMissingMessage") : DescribeReadError(ex));
         }
         finally
         {
@@ -283,7 +287,6 @@ public partial class MainViewModel : ObservableObject
         await RefreshEstimatesAsync();
     }
 
-    // A file that vanished mid-read is reported as locked: rare enough not to need its own check.
     private static string DescribeReadError(Exception ex) =>
         ex is IOException or UnauthorizedAccessException
             ? AppStrings.Get("DocumentLockedMessage")
