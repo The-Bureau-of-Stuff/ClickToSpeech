@@ -1,0 +1,654 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Runtime.InteropServices.WindowsRuntime;
+using ClickToSpeech.App.Diagnostics;
+using ClickToSpeech.App.State;
+using ClickToSpeech.Core.Audio;
+using ClickToSpeech.Core.Documents;
+using ClickToSpeech.Core.Synthesis;
+using ClickToSpeech.Core.Voices;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Microsoft.UI.Dispatching;
+using Windows.Media.Core;
+using Windows.Media.Playback;
+
+namespace ClickToSpeech.App.ViewModels;
+
+// The document list, the voice panel and the estimate. The list operations and their undo are
+// ported from ClickToSlideshow's MainViewModel, slides become documents.
+public partial class MainViewModel : ObservableObject
+{
+    // A 568-page scan takes about 3 s to read and holds its memory while it does.
+    private const int MaxConcurrentReads = 2;
+
+    // How long the rate slider has to rest before the voice is timed again at the new rate. Each
+    // timing is one short synthesis, but a drag passes through every step on the way.
+    private static readonly TimeSpan EstimateDebounce = TimeSpan.FromMilliseconds(250);
+
+    private readonly DispatcherQueue _dispatcherQueue;
+    private readonly SpeechEngines _engines;
+    private readonly UndoStack<Action> _undoStack = new(capacity: 20);
+    private readonly SemaphoreSlim _readSemaphore = new(MaxConcurrentReads);
+
+    // One timing per voice and rate, kept for the session: the rate slider returns to values it
+    // has had, and each timing costs a synthesis. Kept as tasks so the documents of one load,
+    // finishing together, share the first measurement rather than each starting one.
+    private readonly Dictionary<(VoiceEngine Engine, string Id, double Rate), Task<VoiceTiming>> _timings = [];
+
+    // See ClickToSlideshow's MainViewModel: set around every Documents change this class makes and
+    // records its own undo for, so only the list's own drag-reorder is recorded by
+    // OnDocumentsCollectionChanged.
+    private bool _suppressCollectionTracking;
+
+    private int _estimateGeneration;
+    private DispatcherQueueTimer? _estimateDebounceTimer;
+
+    private MediaPlayer? _previewPlayer;
+    private CancellationTokenSource? _previewCancellation;
+
+    public MainViewModel(DispatcherQueue dispatcherQueue, SpeechEngines engines)
+    {
+        _dispatcherQueue = dispatcherQueue;
+        _engines = engines;
+        Documents.CollectionChanged += OnDocumentsCollectionChanged;
+    }
+
+    public ObservableCollection<DocumentItem> Documents { get; } = [];
+
+    [ObservableProperty]
+    private IReadOnlyList<VoiceOption> _voices = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanPreview))]
+    private DocumentItem? _selectedDocument;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanPreview))]
+    private VoiceOption? _selectedVoice;
+
+    partial void OnSelectedVoiceChanged(VoiceOption? value) => _ = RefreshEstimatesAsync();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RateText))]
+    private double _rate = 1.0;
+
+    partial void OnRateChanged(double value) => ScheduleEstimateRefresh();
+
+    public string RateText => string.Format(AppStrings.Get("RateValueFormat"), Rate);
+
+    // The pitch slider's position, -2 to 2; Pitch is the SSML step it stands for.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PitchText))]
+    private double _pitchStep;
+
+    public VoicePitch Pitch
+    {
+        get => (VoicePitch)((int)Math.Round(PitchStep) + (int)VoicePitch.Medium);
+        set => PitchStep = (int)value - (int)VoicePitch.Medium;
+    }
+
+    public string PitchText => AppStrings.Get($"Pitch{Pitch}Text");
+
+    [ObservableProperty]
+    private bool _showEmptyState = true;
+
+    [ObservableProperty]
+    private bool _hasNoVoices;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SummaryText))]
+    private bool _isEstimating;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PreviewButtonText))]
+    [NotifyPropertyChangedFor(nameof(PreviewButtonGlyph))]
+    private bool _isPreviewing;
+
+    public string PreviewButtonText => AppStrings.Get(IsPreviewing ? "PreviewStopText" : "PreviewPlayText");
+
+    // Segoe Fluent Icons: Stop while it plays, Play otherwise.
+    public string PreviewButtonGlyph => IsPreviewing ? "\uE71A" : "\uE768";
+
+    public bool CanPreview => SelectedVoice is not null && PreviewSegment() is not null;
+
+    [ObservableProperty]
+    private string? _errorMessage;
+
+    [ObservableProperty]
+    private bool _hasSkippedFiles;
+
+    [ObservableProperty]
+    private string? _skippedFilesMessage;
+
+    [ObservableProperty]
+    private SortOrder _currentSortOrder = SortOrder.NameNatural;
+
+    public string? FolderPath { get; private set; }
+
+    private static bool IsSupported(string path) =>
+        DocumentReader.SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    // Enumerating both engines took 300 ms at M0, so it runs off the UI thread, after the window
+    // is up. rememberedVoiceKey is VoiceKeys' form; without it, or once that voice is uninstalled,
+    // Windows' own default voice is chosen.
+    public async Task LoadVoicesAsync(string? rememberedVoiceKey)
+    {
+        (IReadOnlyList<Voice> voices, Voice? windowsDefault) = await Task.Run(
+            () => (_engines.ListVoices(), OneCoreVoiceProvider.DefaultVoice()));
+
+        Voices = voices.Select(voice => new VoiceOption(voice)).ToList();
+        HasNoVoices = Voices.Count == 0;
+        SelectedVoice =
+            Voices.FirstOrDefault(option => VoiceKeys.For(option.Voice) == rememberedVoiceKey)
+            ?? Voices.FirstOrDefault(option => option.Voice == windowsDefault)
+            ?? Voices.FirstOrDefault();
+    }
+
+    // The launch selection, from the shell extension or from paths typed on the command line.
+    public Task LoadFilesAsync(IReadOnlyList<string> filePaths, IReadOnlyList<string> skippedNames)
+    {
+        FolderPath = filePaths.Count > 0 ? Path.GetDirectoryName(filePaths[0]) : null;
+        List<string> supported = filePaths
+            .Where(IsSupported)
+            .OrderBy(path => Path.GetFileName(path), NaturalSortComparer.Instance)
+            .ToList();
+        SetSkippedFiles([.. skippedNames, .. filePaths.Except(supported).Select(path => Path.GetFileName(path))]);
+
+        List<DocumentItem> added = supported.Select(path => new DocumentItem(path)).ToList();
+        _suppressCollectionTracking = true;
+        foreach (DocumentItem item in added)
+        {
+            Documents.Add(item);
+        }
+        _suppressCollectionTracking = false;
+        _undoStack.Clear();
+
+        // Initial order is always natural; a remembered other choice is applied on top, which
+        // needs only the file dates, not the text.
+        if (CurrentSortOrder != SortOrder.NameNatural)
+        {
+            ApplySort(CurrentSortOrder);
+            _undoStack.Clear();
+        }
+
+        RefreshListState();
+        SelectedDocument = Documents.FirstOrDefault();
+        return ReadAllAsync(added);
+    }
+
+    // From the Add button: appended after what is already there, as one undo step.
+    public Task AddFilesAsync(IReadOnlyList<string> filePaths)
+    {
+        List<string> supported = filePaths.Where(IsSupported).ToList();
+        SetSkippedFiles(filePaths.Except(supported).Select(path => Path.GetFileName(path)).ToList());
+        if (supported.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        FolderPath ??= Path.GetDirectoryName(supported[0]);
+        List<DocumentItem> added = supported.Select(path => new DocumentItem(path)).ToList();
+        _suppressCollectionTracking = true;
+        foreach (DocumentItem item in added)
+        {
+            Documents.Add(item);
+        }
+        _suppressCollectionTracking = false;
+        RefreshListState();
+        SelectedDocument ??= added[0];
+
+        _undoStack.Push(() =>
+        {
+            _suppressCollectionTracking = true;
+            foreach (DocumentItem item in added)
+            {
+                Documents.Remove(item);
+            }
+            _suppressCollectionTracking = false;
+            RefreshListState();
+        });
+
+        return ReadAllAsync(added);
+    }
+
+    private void SetSkippedFiles(IReadOnlyList<string> skippedNames)
+    {
+        // Cycled through false so the InfoBar reopens after the user has closed it: its IsOpen
+        // binding is one-way, so re-asserting an already-true HasSkippedFiles would raise no change.
+        HasSkippedFiles = false;
+        SkippedFilesMessage = skippedNames.Count > 0
+            ? string.Format(AppStrings.Get("SkippedFilesFormat"), skippedNames.Count, string.Join(", ", skippedNames))
+            : null;
+        HasSkippedFiles = SkippedFilesMessage is not null;
+    }
+
+    private Task ReadAllAsync(IEnumerable<DocumentItem> items) => Task.WhenAll(items.Select(ReadAsync));
+
+    private async Task ReadAsync(DocumentItem item)
+    {
+        await _readSemaphore.WaitAsync();
+        try
+        {
+            IReadOnlyList<DocumentBlock> blocks = await Task.Run(() => DocumentReader.ReadBlocks(item.SourcePath));
+            if (blocks.Count == 0)
+            {
+                item.ApplyError(AppStrings.Get(
+                    Path.GetExtension(item.SourcePath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
+                        ? "DocumentNoTextPdfMessage"
+                        : "DocumentNoTextMessage"));
+            }
+            else
+            {
+                item.ApplyText(blocks);
+            }
+        }
+        catch (Exception ex)
+        {
+            // An unreadable file is an error row, never a crash (app-conventions.md → Bad files);
+            // anything else a reader throws is logged as the bug it is, but still costs only that row.
+            if (DocumentReader.IsUnreadableDocument(ex))
+            {
+                AppLog.LogWarning("ReadAsync", $"{item.FileName}: {ex}");
+            }
+            else
+            {
+                AppLog.LogError("ReadAsync", ex);
+            }
+
+            item.ApplyError(DescribeReadError(ex, item.SourcePath));
+        }
+        finally
+        {
+            _readSemaphore.Release();
+        }
+
+        OnPropertyChanged(nameof(CanPreview));
+        await RefreshEstimatesAsync();
+    }
+
+    private static string DescribeReadError(Exception ex, string sourcePath)
+    {
+        if (!File.Exists(sourcePath))
+        {
+            return AppStrings.Get("DocumentMissingMessage");
+        }
+
+        return ex is IOException or UnauthorizedAccessException
+            ? AppStrings.Get("DocumentLockedMessage")
+            : AppStrings.Get("DocumentDamagedMessage");
+    }
+
+    public void ApplySort(SortOrder order)
+    {
+        CurrentSortOrder = order;
+        ApplyOrder(order == SortOrder.DateModified
+            ? Documents.OrderBy(item => item.FileModifiedUtc).ToList()
+            : Documents.OrderBy(item => item.FileName, NaturalSortComparer.Instance).ToList());
+    }
+
+    public void ReverseOrder() => ApplyOrder(Documents.Reverse().ToList());
+
+    // Clear and re-add under _suppressCollectionTracking, so the whole reorder is one undo step.
+    private void ApplyOrder(List<DocumentItem> newOrder)
+    {
+        List<DocumentItem> previous = Documents.ToList();
+        ReplaceAll(newOrder);
+        _undoStack.Push(() => ReplaceAll(previous));
+    }
+
+    private void ReplaceAll(List<DocumentItem> order)
+    {
+        _suppressCollectionTracking = true;
+        Documents.Clear();
+        foreach (DocumentItem item in order)
+        {
+            Documents.Add(item);
+        }
+        _suppressCollectionTracking = false;
+        RefreshListState();
+    }
+
+    public void RemoveSelected(IReadOnlyList<DocumentItem> selected)
+    {
+        List<(DocumentItem Item, int Index)> removed = selected
+            .Select(item => (Item: item, Index: Documents.IndexOf(item)))
+            .Where(x => x.Index >= 0)
+            .OrderBy(x => x.Index)
+            .ToList();
+
+        if (removed.Count == 0)
+        {
+            return;
+        }
+
+        _suppressCollectionTracking = true;
+        foreach ((DocumentItem item, _) in removed)
+        {
+            Documents.Remove(item);
+        }
+        _suppressCollectionTracking = false;
+        RefreshListState();
+
+        _undoStack.Push(() =>
+        {
+            _suppressCollectionTracking = true;
+            foreach ((DocumentItem item, int index) in removed)
+            {
+                Documents.Insert(Math.Min(index, Documents.Count), item);
+            }
+            _suppressCollectionTracking = false;
+            RefreshListState();
+        });
+    }
+
+    // Ctrl+Up/Down: shifts the whole selection by one place. If any selected document is already
+    // at the end in that direction, nothing moves rather than only some of it.
+    public void MoveSelected(IReadOnlyList<DocumentItem> selected, int delta)
+    {
+        if (delta is not (-1 or 1))
+        {
+            return;
+        }
+
+        List<int> indices = selected
+            .Select(item => Documents.IndexOf(item))
+            .Where(i => i >= 0)
+            .OrderBy(i => i)
+            .ToList();
+
+        if (indices.Count == 0)
+        {
+            return;
+        }
+
+        if (delta > 0)
+        {
+            indices.Reverse();
+        }
+
+        foreach (int index in indices)
+        {
+            int target = index + delta;
+            if (target < 0 || target >= Documents.Count)
+            {
+                return;
+            }
+        }
+
+        var moves = new List<(int From, int To)>();
+        _suppressCollectionTracking = true;
+        foreach (int index in indices)
+        {
+            int target = index + delta;
+            Documents.Move(index, target);
+            moves.Add((index, target));
+        }
+        _suppressCollectionTracking = false;
+        RefreshListState();
+
+        _undoStack.Push(() =>
+        {
+            _suppressCollectionTracking = true;
+            for (int i = moves.Count - 1; i >= 0; i--)
+            {
+                Documents.Move(moves[i].To, moves[i].From);
+            }
+            _suppressCollectionTracking = false;
+            RefreshListState();
+        });
+    }
+
+    public void Undo()
+    {
+        if (_undoStack.TryPop(out Action? action))
+        {
+            action?.Invoke();
+        }
+    }
+
+    private void OnDocumentsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_suppressCollectionTracking)
+        {
+            return;
+        }
+
+        // The list's own drag-reorder moved a document; record the inverse ourselves.
+        if (e.Action == NotifyCollectionChangedAction.Move)
+        {
+            int oldIndex = e.OldStartingIndex;
+            int newIndex = e.NewStartingIndex;
+            _undoStack.Push(() =>
+            {
+                _suppressCollectionTracking = true;
+                Documents.Move(newIndex, oldIndex);
+                _suppressCollectionTracking = false;
+                RefreshListState();
+            });
+        }
+
+        RefreshListState();
+    }
+
+    // Called after every change to Documents, and each change's undo.
+    private void RefreshListState()
+    {
+        ShowEmptyState = Documents.Count == 0;
+        OnPropertyChanged(nameof(CanPreview));
+        UpdateSummary();
+    }
+
+    // The toolbar's runtime estimate. The total counts only documents with an estimate; one still
+    // being read adds to it when done.
+    public string SummaryText
+    {
+        get
+        {
+            if (Documents.Count == 0)
+            {
+                return "";
+            }
+
+            string countKey = Documents.Count == 1 ? "SummaryOneDocumentText" : "SummaryDocumentsFormat";
+            string count = string.Format(AppStrings.Get(countKey), Documents.Count);
+            List<TimeSpan> estimates = Documents
+                .Select(item => item.EstimatedDuration)
+                .OfType<TimeSpan>()
+                .ToList();
+            return IsEstimating
+                ? string.Format(AppStrings.Get("SummaryEstimatingFormat"), count)
+                : estimates.Count > 0
+                    ? string.Format(AppStrings.Get("SummaryWithDurationFormat"), count,
+                        EstimateText.Format(estimates.Aggregate(TimeSpan.Zero, (sum, next) => sum + next)))
+                    : count;
+        }
+    }
+
+    private void UpdateSummary() => OnPropertyChanged(nameof(SummaryText));
+
+    private void ScheduleEstimateRefresh()
+    {
+        if (_estimateDebounceTimer is null)
+        {
+            _estimateDebounceTimer = _dispatcherQueue.CreateTimer();
+            _estimateDebounceTimer.Interval = EstimateDebounce;
+            _estimateDebounceTimer.IsRepeating = false;
+            _estimateDebounceTimer.Tick += (_, _) => _ = RefreshEstimatesAsync();
+        }
+
+        _estimateDebounceTimer.Stop();
+        _estimateDebounceTimer.Start();
+    }
+
+    // Spec §4.5's live estimate: every document's duration at the current voice and rate. A newer
+    // refresh (the voice or rate changed meanwhile) supersedes this one, which then writes nothing.
+    private async Task RefreshEstimatesAsync()
+    {
+        int generation = ++_estimateGeneration;
+        Task<VoiceTiming>? timingTask = TimingFor(SelectedVoice?.Voice, Math.Round(Rate, 2));
+        if (timingTask is null)
+        {
+            ApplyEstimates(null);
+            return;
+        }
+
+        VoiceTiming? timing = null;
+        if (!timingTask.IsCompleted)
+        {
+            IsEstimating = true;
+        }
+
+        try
+        {
+            timing = await timingTask;
+        }
+        catch (Exception ex)
+        {
+            // A voice that fails to speak shows no estimate rather than a wrong one; the preview
+            // reports the failure if the user tries it.
+            AppLog.LogError("RefreshEstimatesAsync", ex);
+        }
+
+        if (generation == _estimateGeneration)
+        {
+            IsEstimating = false;
+            ApplyEstimates(timing);
+        }
+    }
+
+    // Null when there is no voice, or no document text yet to time it on.
+    private Task<VoiceTiming>? TimingFor(Voice? voice, double rate)
+    {
+        if (voice is null)
+        {
+            return null;
+        }
+
+        var key = (voice.Engine, voice.Id, rate);
+        if (_timings.TryGetValue(key, out Task<VoiceTiming>? existing) && !existing.IsFaulted)
+        {
+            return existing;
+        }
+
+        string? sample = Documents
+            .Select(item => DurationEstimate.SampleText(item.Segments))
+            .FirstOrDefault(text => text is not null);
+        if (sample is null)
+        {
+            return null;
+        }
+
+        Task<VoiceTiming> timing = MeasureAsync(voice, rate, sample);
+        _timings[key] = timing;
+        return timing;
+    }
+
+    private async Task<VoiceTiming> MeasureAsync(Voice voice, double rate, string sample)
+    {
+        MonoPcm clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
+            voice, Ssml.ForText(sample, voice.Language), rate, CancellationToken.None);
+        return VoiceTiming.Measure(clip, sample.Length);
+    }
+
+    private void ApplyEstimates(VoiceTiming? timing)
+    {
+        foreach (DocumentItem item in Documents)
+        {
+            item.EstimatedDuration = timing is not null && item.Segments.Count > 0
+                ? DurationEstimate.Of(item.Segments, timing)
+                : null;
+        }
+
+        UpdateSummary();
+    }
+
+    // Spec §4.5: the first paragraph of the selected document, or of the first one with text.
+    private SpeechSegment? PreviewSegment()
+    {
+        DocumentItem? source = SelectedDocument is { HasText: true }
+            ? SelectedDocument
+            : Documents.FirstOrDefault(item => item.HasText);
+        return source?.Segments.FirstOrDefault(segment => segment.Kind == BlockKind.Paragraph)
+            ?? source?.Segments.FirstOrDefault();
+    }
+
+    // Preview must start within 800 ms (spec §5). The whole paragraph is synthesised before it
+    // plays, which measured 40-340 ms for a 400-character paragraph across all seven voices, so
+    // nothing is streamed.
+    public async Task TogglePreviewAsync()
+    {
+        if (IsPreviewing)
+        {
+            StopPreview();
+            return;
+        }
+
+        SpeechSegment? segment = PreviewSegment();
+        if (SelectedVoice?.Voice is not Voice voice || segment is null)
+        {
+            return;
+        }
+
+        IsPreviewing = true;
+        var cancellation = new CancellationTokenSource();
+        _previewCancellation = cancellation;
+        try
+        {
+            double rate = segment.Kind == BlockKind.Heading ? Rate * SpeechConverter.HeadingRate : Rate;
+            MonoPcm clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
+                voice, Ssml.ForText(segment.Text, voice.Language, Pitch), rate, cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+
+            _previewPlayer ??= CreatePreviewPlayer();
+            _previewPlayer.Source = MediaSource.CreateFromStream(
+                new MemoryStream(clip.ToWav()).AsRandomAccessStream(), "audio/wav");
+            _previewPlayer.Play();
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped before it started playing; StopPreview has already reset the button.
+        }
+        catch (Exception ex)
+        {
+            // The engine failing on one voice (a broken third-party install, say) must not end the
+            // session; the user can pick another voice.
+            AppLog.LogError("TogglePreviewAsync", ex);
+            ErrorMessage = string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name);
+            IsPreviewing = false;
+        }
+    }
+
+    public void StopPreview()
+    {
+        _previewCancellation?.Cancel();
+        _previewCancellation = null;
+        _previewPlayer?.Pause();
+        IsPreviewing = false;
+    }
+
+    private MediaPlayer CreatePreviewPlayer()
+    {
+        var player = new MediaPlayer();
+        player.MediaEnded += OnPreviewEnded;
+        return player;
+    }
+
+    // Fires on a WinRT thread, not the UI thread.
+    private void OnPreviewEnded(MediaPlayer sender, object args) =>
+        _dispatcherQueue.TryEnqueue(() => IsPreviewing = false);
+
+    // From MainWindow's Closed handler: MediaPlayer holds a native resource the GC doesn't free
+    // promptly (ClickToSlideshow's ReleasePreviewPlayer).
+    public void ReleasePreviewPlayer()
+    {
+        _previewCancellation?.Cancel();
+        if (_previewPlayer is null)
+        {
+            return;
+        }
+
+        _previewPlayer.MediaEnded -= OnPreviewEnded;
+        _previewPlayer.Dispose();
+        _previewPlayer = null;
+    }
+}

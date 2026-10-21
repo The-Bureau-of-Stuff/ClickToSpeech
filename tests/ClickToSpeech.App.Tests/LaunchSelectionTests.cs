@@ -96,4 +96,16 @@ public sealed class LaunchSelectionTests : IDisposable
     {
         Assert.Same(LaunchSelection.Empty, LaunchSelection.ReadAndDeleteFromArgs(["--list"]));
     }
+
+    // Spec §6 M3's manual launch: paths typed after the exe, made absolute so the window title
+    // and the readers get the real folder rather than the one the app started in.
+    [Fact]
+    public void ReadAndDeleteFromArgs_PathsWithoutList_AreTheDocumentsMadeAbsolute()
+    {
+        LaunchSelection selection = LaunchSelection.ReadAndDeleteFromArgs([@"C:\Docs\Report.pdf", "notes.txt"]);
+
+        Assert.Equal(
+            [@"C:\Docs\Report.pdf", Path.Combine(Environment.CurrentDirectory, "notes.txt")], selection.FilePaths);
+        Assert.False(selection.ListUnreadable);
+    }
 }

@@ -5,7 +5,9 @@ namespace ClickToSpeech.App.State;
 /// <summary>
 /// The files the shell extension handed over at launch. Paths never travel on the command line
 /// (a big Explorer selection blows past its ~32k character limit); the extension writes them to
-/// temp files and passes <c>--list &lt;file&gt; [--skipped &lt;file&gt;]</c> instead.
+/// temp files and passes <c>--list &lt;file&gt; [--skipped &lt;file&gt;]</c> instead. Without
+/// <c>--list</c>, the arguments are document paths typed by hand (spec §6 M3: "launched manually
+/// with file paths").
 /// </summary>
 public sealed record LaunchSelection(IReadOnlyList<string> FilePaths, IReadOnlyList<string> SkippedNames)
 {
@@ -26,7 +28,10 @@ public sealed record LaunchSelection(IReadOnlyList<string> FilePaths, IReadOnlyL
         string? listPath = FindArgValue(cmdArgs, "--list");
         if (listPath is null)
         {
-            return Empty;
+            // Made absolute: the window title and the readers need the folder, and a relative
+            // path would resolve against whatever folder the app happened to start in.
+            List<string> typedPaths = cmdArgs.Where(arg => !arg.StartsWith("--")).Select(Path.GetFullPath).ToList();
+            return typedPaths.Count > 0 ? new LaunchSelection(typedPaths, []) : Empty;
         }
 
         var failures = new List<Exception>();

@@ -25,6 +25,31 @@
   <data name="SaveButton.Content" xml:space="preserve"><value>Save&#8230;</value></data>
   <data name="SaveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save as audio</value></data>
   <data name="SaveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as audio</value></data>
+  <data name="AddDocumentsButton.Content" xml:space="preserve"><value>Add&#8230;</value></data>
+  <data name="AddDocumentsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add more documents</value></data>
+  <data name="AddDocumentsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add documents</value></data>
+  <data name="UndoButton.Content" xml:space="preserve"><value>Undo</value></data>
+  <data name="UndoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Undo the last change</value></data>
+  <data name="UndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Undo</value></data>
+  <data name="SortButton.Content" xml:space="preserve"><value>Sort</value></data>
+  <data name="SortButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Change document order</value></data>
+  <data name="SortButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Sort</value></data>
+  <data name="SortByNameItem.Text" xml:space="preserve"><value>Name (natural)</value></data>
+  <data name="SortByDateModifiedItem.Text" xml:space="preserve"><value>Date modified</value></data>
+  <data name="ReverseOrderItem.Text" xml:space="preserve"><value>Reverse current</value></data>
+  <data name="SummaryOneDocumentText" xml:space="preserve"><value>1 document</value></data>
+  <data name="SummaryDocumentsFormat" xml:space="preserve">
+    <value>{0} documents</value>
+    <comment>{0} = number of documents</comment>
+  </data>
+  <data name="SummaryWithDurationFormat" xml:space="preserve">
+    <value>{0} &#183; {1}</value>
+    <comment>{0} = SummaryOneDocumentText or SummaryDocumentsFormat, {1} = an Estimate* string, the estimated audio length</comment>
+  </data>
+  <data name="SummaryEstimatingFormat" xml:space="preserve">
+    <value>{0} &#183; estimating length&#8230;</value>
+    <comment>{0} = SummaryOneDocumentText or SummaryDocumentsFormat; shown while the voice is being timed</comment>
+  </data>
   <data name="AboutButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>About ClickTo: Speech</value></data>
   <data name="AboutButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>About ClickTo: Speech</value></data>
 
@@ -36,6 +61,85 @@
   <data name="EmptyStateText.Text" xml:space="preserve"><value>Choose documents to turn into audio</value></data>
   <data name="ChooseDocumentsButton.Content" xml:space="preserve"><value>Choose documents&#8230;</value></data>
   <data name="ChooseDocumentsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Choose documents</value></data>
+
+  <!-- Document list -->
+  <data name="DocumentsHeaderLabel.Text" xml:space="preserve"><value>DOCUMENTS</value></data>
+  <data name="DocumentsListView.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Documents, in reading order</value></data>
+  <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Remove from the list</value></data>
+  <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Remove from the list</value></data>
+  <data name="DocumentFormatPdf" xml:space="preserve"><value>PDF</value></data>
+  <data name="DocumentFormatWord" xml:space="preserve"><value>Word</value></data>
+  <data name="DocumentFormatText" xml:space="preserve"><value>Text</value></data>
+  <data name="DocumentReadingText" xml:space="preserve"><value>Reading&#8230;</value></data>
+  <data name="DocumentUnreadableText" xml:space="preserve"><value>Can't be read aloud</value></data>
+  <data name="DocumentWordsFormat" xml:space="preserve">
+    <value>{0:N0} words</value>
+    <comment>{0} = word count</comment>
+  </data>
+  <data name="DocumentWordsAndDurationFormat" xml:space="preserve">
+    <value>{0:N0} words &#183; {1}</value>
+    <comment>{0} = word count, {1} = an Estimate* string, the estimated audio length</comment>
+  </data>
+  <data name="DocumentNoTextMessage" xml:space="preserve"><value>This document has no text to read aloud.</value></data>
+  <data name="DocumentNoTextPdfMessage" xml:space="preserve"><value>No text was found in this PDF. If it is a scan, it needs a text layer: open it in an app that can recognise text (OCR), save it, and add it again.</value></data>
+  <data name="DocumentMissingMessage" xml:space="preserve"><value>This file is no longer there. It may have been moved or deleted.</value></data>
+  <data name="DocumentLockedMessage" xml:space="preserve"><value>This file couldn't be opened. If it is open in another app, close it there and add it again.</value></data>
+  <data name="DocumentDamagedMessage" xml:space="preserve"><value>This file couldn't be read. It may be damaged, or not the kind of document its name says.</value></data>
+
+  <!-- Estimates: always to the minute, never the second -->
+  <data name="EstimateUnderOneMinuteText" xml:space="preserve"><value>under a minute</value></data>
+  <data name="EstimateMinutesFormat" xml:space="preserve">
+    <value>about {0} min</value>
+    <comment>{0} = minutes</comment>
+  </data>
+  <data name="EstimateHoursFormat" xml:space="preserve">
+    <value>about {0} h {1} min</value>
+    <comment>{0} = hours, {1} = minutes</comment>
+  </data>
+
+  <!-- Voice panel -->
+  <data name="VoiceHeaderLabel.Text" xml:space="preserve"><value>VOICE</value></data>
+  <data name="VoiceComboBox.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Voice</value></data>
+  <data name="VoiceDetailFormat" xml:space="preserve">
+    <value>{0} &#183; {1}</value>
+    <comment>{0} = language name, {1} = VoiceEngineOneCoreText or VoiceEngineSapiText</comment>
+  </data>
+  <data name="VoiceEngineOneCoreText" xml:space="preserve">
+    <value>Windows</value>
+    <comment>Tags a voice from the modern Windows speech engine (OneCore). Avoid the technical name.</comment>
+  </data>
+  <data name="VoiceEngineSapiText" xml:space="preserve">
+    <value>Desktop</value>
+    <comment>Tags a voice from the classic desktop speech engine (SAPI 5), where voices from other makers install. Microsoft names its own such voices "... Desktop" too.</comment>
+  </data>
+  <data name="PreviewButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Hear the first paragraph with this voice, speed and pitch</value></data>
+  <data name="PreviewButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Preview the voice</value></data>
+  <data name="PreviewPlayText" xml:space="preserve"><value>Preview</value></data>
+  <data name="PreviewStopText" xml:space="preserve"><value>Stop</value></data>
+  <data name="PreviewFailedFormat" xml:space="preserve">
+    <value>{0} couldn't speak. Try another voice; if this one never works, reinstalling it may help.</value>
+    <comment>{0} = voice name</comment>
+  </data>
+  <data name="RateLabel.Text" xml:space="preserve"><value>Speed</value></data>
+  <data name="RateSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Speed</value></data>
+  <data name="RateValueFormat" xml:space="preserve">
+    <value>{0:0.0}&#215;</value>
+    <comment>{0} = speed as a multiple of normal, such as 1.2</comment>
+  </data>
+  <data name="PitchLabel.Text" xml:space="preserve"><value>Pitch</value></data>
+  <data name="PitchSlider.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Pitch</value></data>
+  <data name="PitchXLowText" xml:space="preserve"><value>Lowest</value></data>
+  <data name="PitchLowText" xml:space="preserve"><value>Lower</value></data>
+  <data name="PitchMediumText" xml:space="preserve"><value>Normal</value></data>
+  <data name="PitchHighText" xml:space="preserve"><value>Higher</value></data>
+  <data name="PitchXHighText" xml:space="preserve"><value>Highest</value></data>
+  <data name="GetMoreVoicesLink.Content" xml:space="preserve"><value>Get more voices</value></data>
+  <data name="GetMoreVoicesLink.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Opens Windows speech settings. Voices you add there appear here.</value></data>
+  <data name="NoVoicesText.Text" xml:space="preserve"><value>No voices are installed in Windows. Use Get more voices to add one, then open this window again.</value></data>
+
+  <!-- Preview pane -->
+  <data name="TextHeaderLabel.Text" xml:space="preserve"><value>TEXT</value></data>
+  <data name="PreviewScrollViewer.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Text that will be read aloud</value></data>
 
   <!-- Floating bottom stack -->
   <data name="SkippedFilesInfoBar.Title" xml:space="preserve"><value>Some items were skipped</value></data>
