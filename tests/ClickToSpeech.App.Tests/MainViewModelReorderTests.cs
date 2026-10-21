@@ -90,6 +90,22 @@ public class MainViewModelReorderTests
         Assert.Equal(["a", "b", "c"], SourcePaths(viewModel));
     }
 
+    // The other form a drag can take, as UWP's ListView did it: a Remove, then an Add of the same
+    // document. Without pairing the two, the drag leaves nothing to undo.
+    [Fact]
+    public void DragReorderAsRemoveThenAdd_ThenUndo_RestoresOriginalOrder()
+    {
+        MainViewModel viewModel = CreateViewModelWithDocuments("a", "b", "c");
+        DocumentItem a = viewModel.Documents[0];
+        viewModel.Documents.RemoveAt(0);
+        viewModel.Documents.Insert(2, a);
+        Assert.Equal(["b", "c", "a"], SourcePaths(viewModel));
+
+        viewModel.Undo();
+
+        Assert.Equal(["a", "b", "c"], SourcePaths(viewModel));
+    }
+
     [Fact]
     public void ApplySortByName_OrdersNaturallyAndUndoesInOneStep()
     {

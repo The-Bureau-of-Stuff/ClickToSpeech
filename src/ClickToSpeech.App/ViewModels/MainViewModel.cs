@@ -40,6 +40,14 @@ public partial class MainViewModel : ObservableObject
     // OnDocumentsCollectionChanged.
     private bool _suppressCollectionTracking;
 
+    // A document the list removed itself, waiting for the Add that completes a drag (see
+    // OnDocumentsCollectionChanged).
+    private (DocumentItem Item, int Index)? _dragRemoval;
+
+    // Set when the window closes, which disposes the engines under any timing or preview still
+    // running; their failures after that are the close, not an error to log or show.
+    private bool _isShutDown;
+
     private int _estimateGeneration;
     private DispatcherQueueTimer? _estimateDebounceTimer;
 
@@ -227,6 +235,14 @@ public partial class MainViewModel : ObservableObject
 
     private async Task ReadAsync(DocumentItem item)
     {
+        // Checked first because the readers disagree on how they report it: PdfPig throws
+        // InvalidOperationException ("No file exists at"), which would be logged as a bug.
+        if (!File.Exists(item.SourcePath))
+        {
+            item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
+            return;
+        }
+
         await _readSemaphore.WaitAsync();
         try
         {
@@ -256,7 +272,7 @@ public partial class MainViewModel : ObservableObject
                 AppLog.LogError("ReadAsync", ex);
             }
 
-            item.ApplyError(DescribeReadError(ex, item.SourcePath));
+            item.ApplyError(DescribeReadError(ex));
         }
         finally
         {
@@ -267,17 +283,11 @@ public partial class MainViewModel : ObservableObject
         await RefreshEstimatesAsync();
     }
 
-    private static string DescribeReadError(Exception ex, string sourcePath)
-    {
-        if (!File.Exists(sourcePath))
-        {
-            return AppStrings.Get("DocumentMissingMessage");
-        }
-
-        return ex is IOException or UnauthorizedAccessException
+    // A file that vanished mid-read is reported as locked: rare enough not to need its own check.
+    private static string DescribeReadError(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException
             ? AppStrings.Get("DocumentLockedMessage")
             : AppStrings.Get("DocumentDamagedMessage");
-    }
 
     public void ApplySort(SortOrder order)
     {
@@ -414,22 +424,35 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The list's own drag-reorder moved a document; record the inverse ourselves.
+        // The list's own drag-reorder changed Documents; record the inverse ourselves. Not
+        // verified which form WinUI's ListView uses: one Move, or a Remove then an Add of the same
+        // document, as UWP's did. Both become one undo step.
         if (e.Action == NotifyCollectionChangedAction.Move)
         {
-            int oldIndex = e.OldStartingIndex;
-            int newIndex = e.NewStartingIndex;
-            _undoStack.Push(() =>
-            {
-                _suppressCollectionTracking = true;
-                Documents.Move(newIndex, oldIndex);
-                _suppressCollectionTracking = false;
-                RefreshListState();
-            });
+            PushUndoForDrag(e.OldStartingIndex, e.NewStartingIndex);
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is [DocumentItem removed])
+        {
+            _dragRemoval = (removed, e.OldStartingIndex);
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is [DocumentItem added]
+            && _dragRemoval is (DocumentItem pending, int fromIndex) && pending == added)
+        {
+            PushUndoForDrag(fromIndex, e.NewStartingIndex);
+            _dragRemoval = null;
         }
 
         RefreshListState();
     }
+
+    private void PushUndoForDrag(int oldIndex, int newIndex) =>
+        _undoStack.Push(() =>
+        {
+            _suppressCollectionTracking = true;
+            Documents.Move(newIndex, oldIndex);
+            _suppressCollectionTracking = false;
+            RefreshListState();
+        });
 
     // Called after every change to Documents, and each change's undo.
     private void RefreshListState()
@@ -503,11 +526,15 @@ public partial class MainViewModel : ObservableObject
         {
             timing = await timingTask;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!_isShutDown)
         {
             // A voice that fails to speak shows no estimate rather than a wrong one; the preview
             // reports the failure if the user tries it.
             AppLog.LogError("RefreshEstimatesAsync", ex);
+        }
+        catch (Exception) when (_isShutDown)
+        {
+            return;
         }
 
         if (generation == _estimateGeneration)
@@ -610,6 +637,10 @@ public partial class MainViewModel : ObservableObject
         {
             // Stopped before it started playing; StopPreview has already reset the button.
         }
+        catch (Exception) when (_isShutDown)
+        {
+            // The window closed and disposed the engine mid-synthesis; nothing is left to play to.
+        }
         catch (Exception ex)
         {
             // The engine failing on one voice (a broken third-party install, say) must not end the
@@ -639,10 +670,11 @@ public partial class MainViewModel : ObservableObject
     private void OnPreviewEnded(MediaPlayer sender, object args) =>
         _dispatcherQueue.TryEnqueue(() => IsPreviewing = false);
 
-    // From MainWindow's Closed handler: MediaPlayer holds a native resource the GC doesn't free
-    // promptly (ClickToSlideshow's ReleasePreviewPlayer).
-    public void ReleasePreviewPlayer()
+    // From MainWindow's Closed handler, before it disposes the engines. MediaPlayer holds a native
+    // resource the GC doesn't free promptly (ClickToSlideshow's ReleasePreviewPlayer).
+    public void ShutDown()
     {
+        _isShutDown = true;
         _previewCancellation?.Cancel();
         if (_previewPlayer is null)
         {

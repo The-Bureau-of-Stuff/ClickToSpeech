@@ -41,6 +41,14 @@ public sealed partial class MainWindow : Window
             if (args.PropertyName == nameof(MainViewModel.SelectedDocument))
             {
                 PreviewScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+
+                // Selected in the list too when the view model chose it (the first document at
+                // launch), but never by replacing a multiple selection that already contains it.
+                if (ViewModel.SelectedDocument is DocumentItem shown
+                    && !DocumentsListView.SelectedItems.Contains(shown))
+                {
+                    DocumentsListView.SelectedItem = shown;
+                }
             }
         };
 
@@ -71,7 +79,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             AppSettings.Save(CurrentSettings());
-            ViewModel.ReleasePreviewPlayer();
+            ViewModel.ShutDown();
             _engines.Dispose();
         };
 
@@ -183,6 +191,18 @@ public sealed partial class MainWindow : Window
         foreach (DocumentItem item in e.AddedItems.OfType<DocumentItem>())
         {
             item.IsSelected = true;
+        }
+
+        // The text pane shows the document just clicked, Ctrl-click included. Selecting many at
+        // once (Ctrl+A, Shift-click) keeps the one shown if it is still selected.
+        if (e.AddedItems is [DocumentItem clicked])
+        {
+            ViewModel.SelectedDocument = clicked;
+        }
+        else if (ViewModel.SelectedDocument is null
+            || !DocumentsListView.SelectedItems.Contains(ViewModel.SelectedDocument))
+        {
+            ViewModel.SelectedDocument = DocumentsListView.SelectedItems.OfType<DocumentItem>().FirstOrDefault();
         }
     }
 

@@ -177,7 +177,6 @@
                         Grid.Row="1"
                         ItemsSource="{x:Bind ViewModel.Documents}"
                         SelectionMode="Extended"
-                        SelectedItem="{x:Bind ViewModel.SelectedDocument, Mode=TwoWay}"
                         CanReorderItems="True"
                         AllowDrop="True"
                         SelectionChanged="DocumentsListView_SelectionChanged">
