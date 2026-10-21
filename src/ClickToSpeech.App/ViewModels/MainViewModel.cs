@@ -154,13 +154,7 @@ public partial class MainViewModel : ObservableObject
             .ToList();
         SetSkippedFiles([.. skippedNames, .. filePaths.Except(supported).Select(path => Path.GetFileName(path))]);
 
-        List<DocumentItem> added = supported.Select(path => new DocumentItem(path)).ToList();
-        _suppressCollectionTracking = true;
-        foreach (DocumentItem item in added)
-        {
-            Documents.Add(item);
-        }
-        _suppressCollectionTracking = false;
+        List<DocumentItem> added = AppendNew(supported);
         _undoStack.Clear();
 
         // Initial order is always natural; a remembered other choice is applied on top, which
@@ -187,13 +181,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         FolderPath ??= Path.GetDirectoryName(supported[0]);
-        List<DocumentItem> added = supported.Select(path => new DocumentItem(path)).ToList();
-        _suppressCollectionTracking = true;
-        foreach (DocumentItem item in added)
-        {
-            Documents.Add(item);
-        }
-        _suppressCollectionTracking = false;
+        List<DocumentItem> added = AppendNew(supported);
         RefreshListState();
         SelectedDocument ??= added[0];
 
@@ -209,6 +197,19 @@ public partial class MainViewModel : ObservableObject
         });
 
         return ReadAllAsync(added);
+    }
+
+    // Appended under _suppressCollectionTracking: each caller decides what the append means for undo.
+    private List<DocumentItem> AppendNew(IEnumerable<string> paths)
+    {
+        List<DocumentItem> added = paths.Select(path => new DocumentItem(path)).ToList();
+        _suppressCollectionTracking = true;
+        foreach (DocumentItem item in added)
+        {
+            Documents.Add(item);
+        }
+        _suppressCollectionTracking = false;
+        return added;
     }
 
     private void SetSkippedFiles(IReadOnlyList<string> skippedNames)
@@ -485,7 +486,7 @@ public partial class MainViewModel : ObservableObject
     private async Task RefreshEstimatesAsync()
     {
         int generation = ++_estimateGeneration;
-        Task<VoiceTiming>? timingTask = TimingFor(SelectedVoice?.Voice, Math.Round(Rate, 2));
+        Task<VoiceTiming>? timingTask = MeasureOrReuseTiming(SelectedVoice?.Voice, Math.Round(Rate, 2));
         if (timingTask is null)
         {
             ApplyEstimates(null);
@@ -516,8 +517,9 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // Null when there is no voice, or no document text yet to time it on.
-    private Task<VoiceTiming>? TimingFor(Voice? voice, double rate)
+    // Starts a timing synthesis unless one for this voice and rate already exists. Null when there
+    // is no voice, or no document text yet to time it on.
+    private Task<VoiceTiming>? MeasureOrReuseTiming(Voice? voice, double rate)
     {
         if (voice is null)
         {
