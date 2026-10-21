@@ -348,6 +348,18 @@ installed is licensed to the user.
   this, so install one real third-party voice and confirm it enumerates before the listing
   claims it.
 
+**Decided at M3, the merged list** (`VoiceList.Merge`, `SpeechEngines`):
+
+- **A duplicate is the same name, less a trailing " Desktop", in the same language**, and the
+  OneCore copy is the one kept. On the test machine that hides both SAPI5 voices, so the list
+  shows SAPI5 only for voices OneCore doesn't have, which is every third-party voice.
+- **Sorted by language, then name.** The first choice is the voice remembered from last time,
+  then Windows' own default voice (`SpeechSynthesizer.DefaultVoice`), then the first listed.
+- **Engines are tagged "Windows" (OneCore) and "Desktop" (SAPI5)**, after the "Desktop" Microsoft
+  puts in its own SAPI5 voice names, so the tag carries no jargon.
+- **Calls are serialised per engine.** Preview, the estimate's timing run and conversion share
+  one synthesiser per engine, and each call sets voice and rate before speaking.
+
 ### 4.4 Synthesis pipeline
 
 ```
@@ -374,6 +386,11 @@ pauses and the heading rate are not SSML elements** — do not add `<break>` or 
 - **Heading rate is the engine's own setting** (OneCore `Options.SpeakingRate`, SAPI5 `Rate`),
   0.9× normal. System.Speech ignores every numeric `<prosody rate>` (measured: "-10%", "0.9" and
   "-1" left the duration unchanged), and OneCore reads `rate="90%"` as nearly twice as fast.
+- **Pitch is the one `<prosody>` used** (decided at M3), because neither engine has a pitch
+  setting the other shares. SAPI5 ignores every numeric pitch (measured: "+30%", "+5st" and
+  "-30%" left the voice unchanged) but follows the five keywords, as OneCore does, so the pitch
+  control has exactly five steps: x-low, low, medium, high, x-high. Medium writes no element.
+  Pitch left a clip's length unchanged in both engines (measured), so the estimate ignores it.
 
 **Concatenation.** Each segment returns a `SpeechSynthesisStream` (WAV). Append PCM into one
 stream — do **not** encode per segment and join the encoded files, which produces audible seams.
@@ -409,6 +426,29 @@ location, naming pattern.
 
 **Progress** must be per-segment with a running "12 min of 47 min" estimate, and must be
 cancellable. A long document takes minutes; a bare spinner is not acceptable at that duration.
+
+**Decided at M3, the window:**
+
+- **Layout:** the document list on the left; on the right the voice panel above the preview
+  pane. The total estimate is the toolbar's status text, beside Save. Rows show name, format,
+  word count and estimate; a document that can't be read stays in the list as an error row, its
+  reason shown in the preview pane.
+- **The estimate times the voice on the user's own text.** About 500 characters of whole
+  paragraphs from the first document with text are synthesised at the current rate, giving
+  seconds per character and the clip's edge quiet. `DurationEstimate` then adds what
+  `SegmentJoiner` writes: each segment's speech, headings at 0.9×, and at each join the target
+  pause or the clips' own quiet, whichever is longer. **It is timed at the chosen rate, not
+  scaled from 1×**: speech shortens by more than the rate, and scaling overestimated by 6–7% at
+  1.5×. Against full renders of the 3 000-word test document it ran long by 1.3–1.7% (Zira, both
+  engines, 1×) and 3.7–3.8% (David, both engines, 0.7× and 1.5×). Timings are cached per voice
+  and rate for the session, and a rate change re-times after the slider rests for 250 ms.
+- **Preview synthesises the whole first paragraph, then plays it** from memory with
+  `MediaPlayer`, nothing streamed. Synthesis took 40–340 ms for a 400-character paragraph across
+  all seven voices; in the app, playback started 340–500 ms after the click.
+- **Rate runs 0.5× to 2×** in steps of 0.1. Keyboard: Delete, Ctrl+A and Ctrl+↑/↓ in the list
+  (Ctrl+←/→ too, as in the siblings), Ctrl+Z anywhere.
+- **Launched manually with file paths:** without `--list`, the app's arguments are document
+  paths, made absolute.
 
 ---
 
