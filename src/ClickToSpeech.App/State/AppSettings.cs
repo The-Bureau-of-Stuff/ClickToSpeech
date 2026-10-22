@@ -1,18 +1,25 @@
 using System.Text.Json;
 using ClickToSpeech.Core;
+using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Voices;
 
 namespace ClickToSpeech.App.State;
 
 /// <summary>
-/// The voice panel's last choices and the last-picked Sort order, the app's only persisted state.
-/// VoiceKey is <see cref="VoiceKeys.For"/>'s form; null means Windows' own default voice.
+/// The voice panel's last choices, the last-picked Sort order and the options panel, the app's
+/// only persisted state. VoiceKey is <see cref="VoiceKeys.For"/>'s form; null means Windows' own
+/// default voice.
 /// </summary>
 public sealed record AppSettingsData(
     string? VoiceKey = null,
     double Rate = 1.0,
     VoicePitch Pitch = VoicePitch.Medium,
-    SortOrder LastSortOrder = SortOrder.NameNatural);
+    SortOrder LastSortOrder = SortOrder.NameNatural,
+    AudioFormat OutputFormat = AudioFormat.Mp3,
+    AudioQuality Quality = AudioQuality.Spoken,
+    OutputGrouping Grouping = OutputGrouping.OneFile,
+    OutputLocation Location = OutputLocation.Ask,
+    FileNaming Naming = FileNaming.DocumentName);
 
 // Ported from ClickToSlideshow.
 public static class AppSettings

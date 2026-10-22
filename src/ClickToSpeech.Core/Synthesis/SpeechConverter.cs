@@ -9,61 +9,78 @@ namespace ClickToSpeech.Core.Synthesis;
 // quiet at the clips' ends.
 public sealed record SegmentTiming(SpeechSegment Segment, TimeSpan Start, TimeSpan SilenceAdded);
 
-public sealed record ConversionProgress(int SegmentsDone, int SegmentCount);
+// Reported after each segment. AudioWritten is the length of the output so far, for spec §4.5's
+// "12 min of 47 min".
+public sealed record ConversionProgress(int SegmentsDone, int SegmentCount, TimeSpan AudioWritten);
 
-// Spec §4.4: document → extract → segment → synthesise each → concatenate PCM → encode once.
+// One file to write: the text it speaks, where it goes, and its tags.
+public sealed record AudioOutput(IReadOnlyList<SpeechSegment> Segments, string Path, AudioTags Tags);
+
+public sealed record ConvertedAudio(IReadOnlyList<SegmentTiming> Timings, TimeSpan Duration);
+
+// Spec §4.4: segments → synthesise each → concatenate PCM → encode once → tag.
 public static class SpeechConverter
 {
     // Spec §4.4's "slightly lower rate" for headings: OneCore takes it as-is, SAPI5 rounds it to
     // one step of its integer scale.
     public const double HeadingRate = 0.9;
 
-    public static async Task<IReadOnlyList<SegmentTiming>> ConvertToMp3Async(
-        string documentPath,
-        string mp3Path,
+    // Everything is built in the temp folder and placed at output.Path only when complete, so a
+    // failure or a cancel never leaves a partial file there, nor harms one that was already there.
+    // Cancellation is checked between segments, so it takes effect within one (spec §5).
+    public static async Task<ConvertedAudio> ConvertAsync(
+        AudioOutput output,
+        AudioEncoding encoding,
         IVoiceProvider provider,
         Voice voice,
         VoiceSettings settings,
         IProgress<ConversionProgress>? progress,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<SpeechSegment> segments = Segmenter.Split(DocumentReader.ReadBlocks(documentPath));
-        if (segments.Count == 0)
+        if (output.Segments.Count == 0)
         {
-            throw new InvalidDataException($"'{Path.GetFileName(documentPath)}' has no text to read aloud.");
+            throw new ArgumentException("There is no text to read aloud.", nameof(output));
         }
 
-        // Encoded beside the WAV and moved into place only when complete, so a failure or a cancel
-        // never leaves a partial file at mp3Path, nor deletes one that was already there.
         string wavPath = AppTempFolder.NewFilePath(".wav");
-        string partialMp3Path = AppTempFolder.NewFilePath(".mp3");
+        string encodedPath = AppTempFolder.NewFilePath(encoding.Extension);
         try
         {
-            var timings = new List<SegmentTiming>(segments.Count);
+            var timings = new List<SegmentTiming>(output.Segments.Count);
+            TimeSpan duration;
             using (var joiner = new SegmentJoiner(wavPath))
             {
-                for (int index = 0; index < segments.Count; index++)
+                for (int index = 0; index < output.Segments.Count; index++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    SpeechSegment segment = segments[index];
+                    SpeechSegment segment = output.Segments[index];
                     double rate = segment.Kind == BlockKind.Heading ? settings.Rate * HeadingRate : settings.Rate;
                     MonoPcm clip = await provider.SynthesizeSsmlAsync(
                         voice, Ssml.ForText(segment.Text, voice.Language, settings.Pitch), rate, cancellationToken);
                     timings.Add(joiner.Append(segment, clip));
-                    progress?.Report(new ConversionProgress(index + 1, segments.Count));
+                    progress?.Report(new ConversionProgress(index + 1, output.Segments.Count, joiner.Duration));
                 }
 
                 joiner.Complete();
+                duration = joiner.Duration;
             }
 
-            await Mp3Encoder.EncodeAsync(wavPath, partialMp3Path, cancellationToken);
-            File.Move(partialMp3Path, mp3Path, overwrite: true);
-            return timings;
+            string finishedPath = wavPath;
+            if (encoding.Format != AudioFormat.Wav)
+            {
+                await AudioEncoder.EncodeAsync(wavPath, encodedPath, encoding, cancellationToken);
+                finishedPath = encodedPath;
+            }
+
+            await output.Tags.WriteToAsync(finishedPath, encoding.Format);
+            cancellationToken.ThrowIfCancellationRequested();
+            OutputFile.Place(finishedPath, output.Path);
+            return new ConvertedAudio(timings, duration);
         }
         finally
         {
             File.Delete(wavPath);
-            File.Delete(partialMp3Path);
+            File.Delete(encodedPath);
         }
     }
 }

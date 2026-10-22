@@ -54,6 +54,11 @@ public partial class MainViewModel : ObservableObject
     private MediaPlayer? _previewPlayer;
     private CancellationTokenSource? _previewCancellation;
 
+    // For the close prompt (spec §0.3): every change to the list bumps _changeVersion, and a save
+    // that writes every file records the version it saved. Ported from ClickTo: PDF.
+    private int _changeVersion;
+    private int _savedVersion;
+
     public MainViewModel(DispatcherQueue dispatcherQueue, SpeechEngines engines)
     {
         _dispatcherQueue = dispatcherQueue;
@@ -72,6 +77,7 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanPreview))]
+    [NotifyPropertyChangedFor(nameof(CanSave))]
     private VoiceOption? _selectedVoice;
 
     partial void OnSelectedVoiceChanged(VoiceOption? value) => _ = RefreshEstimatesAsync();
@@ -130,6 +136,51 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private SortOrder _currentSortOrder = SortOrder.NameNatural;
+
+    // The options panel (spec §4.5).
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChooseQuality))]
+    private AudioFormat _outputFormat;
+
+    [ObservableProperty]
+    private AudioQuality _quality;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChooseNaming))]
+    private OutputGrouping _grouping;
+
+    [ObservableProperty]
+    private OutputLocation _location;
+
+    [ObservableProperty]
+    private FileNaming _naming;
+
+    // WAV is the lossless preset, so it has no bitrate to choose.
+    public bool CanChooseQuality => OutputFormat != AudioFormat.Wav;
+
+    public bool CanChooseNaming => Grouping == OutputGrouping.FilePerDocument;
+
+    public AudioEncoding Encoding => new(OutputFormat, Quality);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSave))]
+    private bool _isSaving;
+
+    // The progress row: the share of segments done, and spec §4.5's "12 min of 47 min".
+    [ObservableProperty]
+    private double _saveProgress;
+
+    [ObservableProperty]
+    private string? _saveProgressText;
+
+    // A document still being read can't be judged yet, so Save waits for every read to finish.
+    public bool CanSave =>
+        !IsSaving
+        && SelectedVoice is not null
+        && Documents.Any(item => item.HasText)
+        && !Documents.Any(item => item.IsLoading);
+
+    public bool HasUnsavedChanges => Documents.Any(item => item.HasText) && _changeVersion != _savedVersion;
 
     public string? FolderPath { get; private set; }
 
@@ -284,6 +335,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(CanPreview));
+        OnPropertyChanged(nameof(CanSave));
         await RefreshEstimatesAsync();
     }
 
@@ -461,7 +513,9 @@ public partial class MainViewModel : ObservableObject
     private void RefreshListState()
     {
         ShowEmptyState = Documents.Count == 0;
+        _changeVersion++;
         OnPropertyChanged(nameof(CanPreview));
+        OnPropertyChanged(nameof(CanSave));
         UpdateSummary();
     }
 
@@ -592,6 +646,170 @@ public partial class MainViewModel : ObservableObject
         }
 
         UpdateSummary();
+    }
+
+    // The documents a save converts, in list order. Error rows are left out, and reported as
+    // skipped once the save is done.
+    public IReadOnlyList<DocumentItem> DocumentsToConvert() => Documents.Where(item => item.HasText).ToList();
+
+    // Spec §4.5's one continuous file: every document's segments in list order. A null targetPath
+    // means beside the first document, under a name no file there has yet; a path from the Save
+    // picker is used as it is, since the picker has already asked about replacing it.
+    public Task<SaveResult> SaveOneFileAsync(string? targetPath, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<DocumentItem> documents = DocumentsToConvert();
+        string extension = Encoding.Extension;
+        string ChoosePath()
+        {
+            if (targetPath is not null)
+            {
+                return targetPath;
+            }
+
+            string directory = Path.GetDirectoryName(documents[0].SourcePath)!;
+            string name = OutputNaming.OneFileStem(documents.Select(item => item.SourcePath).ToList()) + extension;
+            return Path.Combine(directory, OutputNaming.ResolveCollision(directory, name));
+        }
+
+        // A single document's own name; for several, the name the user gave the file.
+        string? title = documents.Count == 1 ? Path.GetFileNameWithoutExtension(documents[0].SourcePath) : null;
+        var file = new PlannedFile(documents.SelectMany(item => item.Segments).ToList(), ChoosePath, title, TrackNumber: 0);
+        return ConvertFilesAsync([file], cancellationToken);
+    }
+
+    // One file per document, in folderPath, or beside each document when it is null. Each name is
+    // made unique as its file is placed, so neither an earlier conversion nor a same-named
+    // document from another folder is replaced.
+    public Task<SaveResult> SaveFilePerDocumentAsync(string? folderPath, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<DocumentItem> documents = DocumentsToConvert();
+        FileNaming naming = Naming;
+        string extension = Encoding.Extension;
+        List<PlannedFile> files = documents
+            .Select((item, index) => new PlannedFile(
+                item.Segments,
+                () =>
+                {
+                    string directory = folderPath ?? Path.GetDirectoryName(item.SourcePath)!;
+                    string name = OutputNaming.PerDocumentFileName(
+                        item.SourcePath, index + 1, documents.Count, naming, extension);
+                    return Path.Combine(directory, OutputNaming.ResolveCollision(directory, name));
+                },
+                Path.GetFileNameWithoutExtension(item.SourcePath),
+                (uint)(index + 1)))
+            .ToList();
+        return ConvertFilesAsync(files, cancellationToken);
+    }
+
+    // ChoosePath runs just before its file is converted, off the UI thread: File.Exists on a share
+    // that has gone offline can block for seconds. A null Title means the chosen file's own name.
+    private sealed record PlannedFile(
+        IReadOnlyList<SpeechSegment> Segments, Func<string> ChoosePath, string? Title, uint TrackNumber);
+
+    // Never throws: a stop or a failure partway still reports the files already written. The work
+    // runs on the thread pool; Progress<T> brings each report back to the UI thread.
+    private async Task<SaveResult> ConvertFilesAsync(IReadOnlyList<PlannedFile> files, CancellationToken cancellationToken)
+    {
+        Voice voice = SelectedVoice!.Voice;
+        var settings = new VoiceSettings(Rate, Pitch);
+        AudioEncoding encoding = Encoding;
+        IVoiceProvider provider = _engines.ProviderFor(voice);
+        int changeVersion = _changeVersion;
+        int segmentCount = files.Sum(file => file.Segments.Count);
+        List<string> unreadableNames = Documents.Where(item => item.HasError).Select(item => item.FileName).ToList();
+
+        // Shown at once, then again with the total: the first save at a new voice or rate times it now.
+        IsSaving = true;
+        TimeSpan? estimate = null;
+        ShowProgress(0, TimeSpan.Zero, null);
+        estimate = await EstimateTotalAsync(files, voice);
+        ShowProgress(0, TimeSpan.Zero, null);
+
+        var saved = new List<string>();
+        int segmentsBefore = 0;
+        TimeSpan writtenBefore = TimeSpan.Zero;
+        try
+        {
+            foreach (PlannedFile file in files)
+            {
+                string path = await Task.Run(file.ChoosePath, cancellationToken);
+                var tags = new AudioTags(file.Title ?? Path.GetFileNameWithoutExtension(path), voice.Name, file.TrackNumber);
+                int segmentOffset = segmentsBefore;
+                TimeSpan writtenOffset = writtenBefore;
+                var progress = new Progress<ConversionProgress>(report => ShowProgress(
+                    segmentOffset + report.SegmentsDone,
+                    writtenOffset + report.AudioWritten,
+                    report.SegmentsDone == report.SegmentCount ? Path.GetFileName(path) : null));
+
+                ConvertedAudio converted = await Task.Run(
+                    () => SpeechConverter.ConvertAsync(
+                        new AudioOutput(file.Segments, path, tags), encoding, provider, voice, settings, progress,
+                        cancellationToken),
+                    cancellationToken);
+                saved.Add(path);
+                segmentsBefore += file.Segments.Count;
+                writtenBefore += converted.Duration;
+            }
+
+            _savedVersion = changeVersion;
+            return new SaveResult(saved, files.Count, null);
+        }
+        catch (Exception ex)
+        {
+            return new SaveResult(saved, files.Count, ex);
+        }
+        finally
+        {
+            IsSaving = false;
+            if (unreadableNames.Count > 0)
+            {
+                SetSkippedFiles(unreadableNames);
+            }
+        }
+
+        // finishingFile is set once a file's last segment is spoken, while it is encoded and placed.
+        void ShowProgress(int segmentsDone, TimeSpan written, string? finishingFile)
+        {
+            SaveProgress = (double)segmentsDone / segmentCount;
+            if (finishingFile is not null)
+            {
+                SaveProgressText = string.Format(AppStrings.Get("SaveFinishingFormat"), finishingFile);
+                return;
+            }
+
+            // The segment being spoken, so the count starts at 1 rather than 0.
+            int current = Math.Min(segmentsDone + 1, segmentCount);
+            SaveProgressText = estimate is TimeSpan total && total >= TimeSpan.FromMinutes(1)
+                ? string.Format(
+                    AppStrings.Get("SaveProgressFormat"),
+                    current,
+                    segmentCount,
+                    EstimateText.FormatWritten(written),
+                    EstimateText.Format(total > written ? total : written))
+                : string.Format(AppStrings.Get("SaveProgressNoTotalFormat"), current, segmentCount);
+        }
+    }
+
+    // The progress line's total, from the same timing as the toolbar's estimate. Null when the
+    // voice can't be timed; the line then counts segments only.
+    private async Task<TimeSpan?> EstimateTotalAsync(IReadOnlyList<PlannedFile> files, Voice voice)
+    {
+        Task<VoiceTiming>? timingTask = MeasureOrReuseTiming(voice, Math.Round(Rate, 2));
+        if (timingTask is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            VoiceTiming timing = await timingTask;
+            return files.Aggregate(TimeSpan.Zero, (sum, file) => sum + DurationEstimate.Of(file.Segments, timing));
+        }
+        catch (Exception ex)
+        {
+            AppLog.LogError("EstimateTotalAsync", ex);
+            return null;
+        }
     }
 
     // Spec §4.5: the first paragraph of the selected document, or of the first one with text.

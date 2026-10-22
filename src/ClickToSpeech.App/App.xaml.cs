@@ -1,5 +1,6 @@
 using ClickToSpeech.App.Diagnostics;
 using ClickToSpeech.App.State;
+using ClickToSpeech.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.ApplicationModel.Resources;
 
@@ -15,6 +16,10 @@ public partial class App : Application
     {
         InitializeComponent();
         AppLog.PruneOldLogs();
+
+        // A day is far longer than any conversion, and another window may be converting now.
+        AppTempFolder.PruneStale(TimeSpan.FromDays(1));
+
         UnhandledException += OnUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
     }

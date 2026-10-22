@@ -11,6 +11,9 @@ public sealed class SegmentJoiner(string wavPath) : IDisposable
     private int previousTrailingQuiet;
     private int? previousSentencePause;
 
+    // The audio written so far, for progress.
+    public TimeSpan Duration => writer?.Duration ?? TimeSpan.Zero;
+
     public SegmentTiming Append(SpeechSegment segment, MonoPcm clip)
     {
         writer ??= new WavFileWriter(wavPath, clip.SampleRate);

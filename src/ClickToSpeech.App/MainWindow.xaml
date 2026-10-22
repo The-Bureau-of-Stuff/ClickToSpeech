@@ -8,8 +8,7 @@
     xmlns:about="using:Bureau.Common.About">
 
     <!-- The family window shell (Bureau.Common app-conventions.md → Window layout). Spec §2: a
-         list with a text preview, not the siblings' photo grid. The save flow, its options and its
-         progress row arrive in spec §6 M4. -->
+         list with a text preview, not the siblings' photo grid. -->
     <Grid x:Name="RootGrid" Background="{ThemeResource AppCanvasBackgroundBrush}">
         <Grid.Resources>
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
@@ -38,6 +37,7 @@
         </Grid.Resources>
 
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -83,10 +83,10 @@
                     x:Name="SummaryTextBlock"
                     Text="{x:Bind ViewModel.SummaryText, Mode=OneWay}"
                     VerticalAlignment="Center"/>
-                <!-- Disabled until M4 builds the save flow. -->
                 <Button
                     x:Uid="SaveButton"
-                    IsEnabled="False"
+                    IsEnabled="{x:Bind ViewModel.CanSave, Mode=OneWay}"
+                    Click="SaveButton_Click"
                     Style="{StaticResource AccentButtonStyle}"/>
                 <Button
                     x:Uid="AboutButton"
@@ -98,7 +98,7 @@
         </Grid>
 
         <!-- Hand-rolled instead of Expander: Expander ignored its theme-key overrides in this SDK
-             build (Bureau.Common lessons.md → WinUI controls and theming). Empty until M4. -->
+             build (Bureau.Common lessons.md → WinUI controls and theming). -->
         <StackPanel Grid.Row="1" Margin="12,0,12,8">
             <Button
                 x:Name="OptionsHeaderButton"
@@ -126,11 +126,84 @@
                 BorderBrush="{ThemeResource AppPanelBorderBrush}"
                 BorderThickness="1,0,1,1"
                 CornerRadius="0,0,4,4"
-                MinHeight="48"
-                Visibility="Collapsed"/>
+                Padding="12,8,12,12"
+                Visibility="Collapsed">
+                <!-- Spec §4.5's options. Wraps rather than clipping when the window is narrow. The
+                     selections are set from code (ComboBox.SelectedIndex has no enum binding). -->
+                <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="216">
+                    <ComboBox x:Name="FormatComboBox" x:Uid="FormatComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="FormatComboBox_SelectionChanged">
+                        <ComboBoxItem x:Uid="FormatMp3Item"/>
+                        <ComboBoxItem x:Uid="FormatM4aItem"/>
+                        <ComboBoxItem x:Uid="FormatWavItem"/>
+                    </ComboBox>
+                    <ComboBox
+                        x:Name="QualityComboBox"
+                        x:Uid="QualityComboBox"
+                        Width="200"
+                        Margin="0,0,0,4"
+                        IsEnabled="{x:Bind ViewModel.CanChooseQuality, Mode=OneWay}"
+                        SelectionChanged="QualityComboBox_SelectionChanged">
+                        <ComboBoxItem x:Uid="QualitySpokenItem"/>
+                        <ComboBoxItem x:Uid="QualityStandardItem"/>
+                    </ComboBox>
+                    <ComboBox x:Name="GroupingComboBox" x:Uid="GroupingComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="GroupingComboBox_SelectionChanged">
+                        <ComboBoxItem x:Uid="GroupingOneFileItem"/>
+                        <ComboBoxItem x:Uid="GroupingFilePerDocumentItem"/>
+                    </ComboBox>
+                    <ComboBox x:Name="LocationComboBox" x:Uid="LocationComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="LocationComboBox_SelectionChanged">
+                        <ComboBoxItem x:Uid="LocationAskItem"/>
+                        <ComboBoxItem x:Uid="LocationBesideDocumentsItem"/>
+                    </ComboBox>
+                    <ComboBox
+                        x:Name="NamingComboBox"
+                        x:Uid="NamingComboBox"
+                        Width="200"
+                        Margin="0,0,0,4"
+                        IsEnabled="{x:Bind ViewModel.CanChooseNaming, Mode=OneWay}"
+                        SelectionChanged="NamingComboBox_SelectionChanged">
+                        <ComboBoxItem x:Uid="NamingDocumentNameItem"/>
+                        <ComboBoxItem x:Uid="NamingNumberedItem"/>
+                    </ComboBox>
+                </VariableSizedWrapGrid>
+            </Border>
         </StackPanel>
 
-        <Grid Grid.Row="2">
+        <!-- Progress row (app-conventions.md → Window layout): spec §4.5's per-segment progress
+             with its running "12 min of 47 min", and Cancel. Collapsed when idle. -->
+        <Border
+            Grid.Row="2"
+            Margin="12,0,12,8"
+            Padding="12,8"
+            Background="{ThemeResource AppPanelBackgroundBrush}"
+            BorderBrush="{ThemeResource AppPanelBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="4"
+            Visibility="{Binding IsSaving, Converter={StaticResource BoolToVisibility}}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock
+                    Text="{x:Bind ViewModel.SaveProgressText, Mode=OneWay}"
+                    MinWidth="300"
+                    VerticalAlignment="Center"/>
+                <ProgressBar
+                    x:Uid="SaveProgressBar"
+                    Grid.Column="1"
+                    Minimum="0"
+                    Maximum="1"
+                    Value="{x:Bind ViewModel.SaveProgress, Mode=OneWay}"
+                    VerticalAlignment="Center"/>
+                <Button
+                    x:Uid="CancelSaveButton"
+                    Grid.Column="2"
+                    Click="CancelSaveButton_Click"/>
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="3">
             <!-- Empty state -->
             <StackPanel
                 HorizontalAlignment="Center"
@@ -439,16 +512,17 @@
                     Message="{x:Bind ViewModel.SkippedFilesMessage, Mode=OneWay}"
                     IsClosable="True"/>
 
+                <!-- Title and severity are set in code: "Saved", or "Stopped" when a save of
+                     several files ended early with some of them written. -->
                 <InfoBar
                     x:Name="SaveSuccessInfoBar"
-                    x:Uid="SaveSuccessInfoBar"
                     Severity="Success"
                     IsOpen="False"
                     IsClosable="True">
                     <InfoBar.Content>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Uid="OpenSavedFileButton"/>
-                            <Button x:Uid="ShowInFolderButton"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                            <Button x:Name="OpenSavedFileButton" x:Uid="OpenSavedFileButton" Click="OpenSavedFile_Click"/>
+                            <Button x:Uid="ShowInFolderButton" Click="ShowSavedFileInFolder_Click"/>
                         </StackPanel>
                     </InfoBar.Content>
                 </InfoBar>
@@ -468,5 +542,18 @@
              ThirdPartyNotices yet; System.Speech, DocumentFormat.OpenXml, PdfPig,
              CommunityToolkit.Mvvm and WIL are bundled and still to be credited (spec §9). -->
         <about:AboutDialog x:Name="AboutDialog"/>
+
+        <!-- Closing with documents not yet saved as audio (spec §0.3, ported from ClickTo: PDF). -->
+        <ContentDialog
+            x:Name="CloseConfirmDialog"
+            x:Uid="CloseConfirmDialog"
+            DefaultButton="Primary"/>
+
+        <!-- Closing mid-conversion. Enter keeps converting, so minutes of work can't be thrown
+             away by a stray key. -->
+        <ContentDialog
+            x:Name="StopConvertingDialog"
+            x:Uid="StopConvertingDialog"
+            DefaultButton="Close"/>
     </Grid>
 </Window>

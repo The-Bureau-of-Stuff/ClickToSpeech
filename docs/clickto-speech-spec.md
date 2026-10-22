@@ -450,6 +450,40 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
 - **Launched manually with file paths:** without `--list`, the app's arguments are document
   paths, made absolute.
 
+**Decided at M4, the save flow:**
+
+- **Options** (all remembered): Format MP3 / M4A / WAV; Quality Spoken (64 kbps) / Standard
+  (128 kbps), disabled for WAV, which is §4.4's Lossless preset; Files One file / One per
+  document; Save to Ask each time / Next to the documents; File names Document name /
+  "01 Document name", for one file per document only. Numbers are padded to the batch's width so
+  a player sorting by name keeps the list's order.
+- **Where files go.** Ask: the Save picker for one file (suggesting the document's own name, or
+  `Speech_yyyy-MM-dd` for several), a folder picker for one per document. Next to the documents:
+  no picker; one file goes in the first document's folder. Without a picker nothing is ever
+  replaced: a name already taken gets " (2)", " (3)". With one document the one-file flow is
+  used whatever Files says.
+- **One file joins the documents** in list order with the ordinary paragraph and heading pauses;
+  there is no longer pause between documents. Error rows are not converted, and are listed in the
+  skipped-files bar afterwards.
+- **Progress** reads "Segment 34 of 210 · 12 min of about 47 min": the bar counts segments, the
+  total is the toolbar's estimate, and "Saving <file>…" shows while a file is encoded and placed.
+  OneCore Catherine wrote 25 min 36 s of audio (estimate: about 26 min) in under 6 s.
+- **Cancel** takes effect within one segment and deletes the temp WAV, the encoded file and the
+  Save picker's empty placeholder. In a batch, finished files are complete and stay; the bar
+  says "Stopped: 2 of 5 files were saved." Closing mid-conversion asks first, defaulting to
+  Keep converting; closing with documents not saved asks Save / Don't save / Cancel.
+- **Writing.** Each file is built and tagged in the temp folder, copied to a temp file beside the
+  target and renamed over it, so the final step never crosses volumes. The temp folder is pruned
+  at launch of anything a day old: every window shares it, and a conversion in progress is never
+  that old.
+- **Tags:** title is the document's name (for several documents in one file, the file's name),
+  artist the voice, album "ClickTo: Speech", and a track number for one file per document. MP3
+  and M4A go through Windows' property system. Windows refuses to write WAV properties and
+  ignores an ID3 chunk in a WAV (both measured), so WAV gets a RIFF `LIST/INFO` chunk, which
+  Windows reads in the system's ANSI code page: a character outside it is written as "?".
+- **Enter saves** from anywhere except a button or combo box, which act on Enter themselves, and
+  while a dialog, menu or drop-down is open.
+
 ---
 
 ## 5. Performance requirements

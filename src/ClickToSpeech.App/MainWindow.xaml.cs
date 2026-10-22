@@ -1,13 +1,17 @@
+using System.Diagnostics;
 using Bureau.Common;
 using ClickToSpeech.App.Diagnostics;
 using ClickToSpeech.App.State;
 using ClickToSpeech.App.ViewModels;
+using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Documents;
 using ClickToSpeech.Core.Voices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.ApplicationModel.Resources;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -23,6 +27,14 @@ public sealed partial class MainWindow : Window
     private readonly SpeechEngines _engines = new();
 
     private bool _optionsExpanded;
+
+    // Set from the moment Save is pressed, picker included, so Enter can't start a second save.
+    private Task<bool>? _saveTask;
+    private CancellationTokenSource? _saveCancellation;
+    private IReadOnlyList<string> _savedPaths = [];
+
+    // Set once the user has answered a close prompt, so the Close() that follows isn't asked again.
+    private bool _closeConfirmed;
 
     public MainWindow(LaunchSelection selection)
     {
@@ -67,7 +79,9 @@ public sealed partial class MainWindow : Window
         // generic default icon.
         IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Microsoft.UI.WindowId windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-        Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId).SetIcon("Assets\\ClickToSpeech.ico");
+        Microsoft.UI.Windowing.AppWindow appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
+        appWindow.SetIcon("Assets\\ClickToSpeech.ico");
+        appWindow.Closing += AppWindow_Closing;
 
         TitleBarTheme.Follow(this, RootGrid);
 
@@ -75,6 +89,13 @@ public sealed partial class MainWindow : Window
         ViewModel.Rate = settings.Rate;
         ViewModel.Pitch = settings.Pitch;
         ViewModel.CurrentSortOrder = settings.LastSortOrder;
+
+        // Each combo box's SelectionChanged carries its option into the view model.
+        FormatComboBox.SelectedIndex = (int)settings.OutputFormat;
+        QualityComboBox.SelectedIndex = (int)settings.Quality;
+        GroupingComboBox.SelectedIndex = (int)settings.Grouping;
+        LocationComboBox.SelectedIndex = (int)settings.Location;
+        NamingComboBox.SelectedIndex = (int)settings.Naming;
 
         Closed += (_, _) =>
         {
@@ -99,7 +120,12 @@ public sealed partial class MainWindow : Window
             ViewModel.SelectedVoice is VoiceOption voice ? VoiceKeys.For(voice.Voice) : null,
             ViewModel.Rate,
             ViewModel.Pitch,
-            ViewModel.CurrentSortOrder);
+            ViewModel.CurrentSortOrder,
+            ViewModel.OutputFormat,
+            ViewModel.Quality,
+            ViewModel.Grouping,
+            ViewModel.Location,
+            ViewModel.Naming);
 
     // Folder first, so it survives the taskbar truncating a long title.
     private static string FormatWindowTitle(string? folderPath)
@@ -129,6 +155,253 @@ public sealed partial class MainWindow : Window
         _optionsExpanded = !_optionsExpanded;
         OptionsBody.Visibility = _optionsExpanded ? Visibility.Visible : Visibility.Collapsed;
         OptionsHeaderChevron.Glyph = _optionsExpanded ? "\uE70E" : "\uE70D";
+    }
+
+    // Each list's items are in its enum's order.
+    private void FormatComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ViewModel.OutputFormat = (AudioFormat)FormatComboBox.SelectedIndex;
+
+    private void QualityComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ViewModel.Quality = (AudioQuality)QualityComboBox.SelectedIndex;
+
+    private void GroupingComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ViewModel.Grouping = (OutputGrouping)GroupingComboBox.SelectedIndex;
+
+    private void LocationComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ViewModel.Location = (OutputLocation)LocationComboBox.SelectedIndex;
+
+    private void NamingComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        ViewModel.Naming = (FileNaming)NamingComboBox.SelectedIndex;
+
+    private async void SaveButton_Click(object sender, RoutedEventArgs e) => await SaveThenOfferRatingAsync();
+
+    private void CancelSaveButton_Click(object sender, RoutedEventArgs e) => _saveCancellation?.Cancel();
+
+    // Only a save the user asked for directly, never the save-then-close path, where a Store dialog
+    // would hold the closing window open. And only a clean one: a document that couldn't be read
+    // or a file skipped at launch means this session let the user down, and the Store prompt must
+    // never reach them then (Bureau.Common RatingPrompt).
+    private async Task SaveThenOfferRatingAsync()
+    {
+        bool hadProblems = ViewModel.HasSkippedFiles || ViewModel.Documents.Any(item => item.HasError);
+        if (await SaveAsync() && !hadProblems)
+        {
+            await RatingPrompt.RequestOnceAsync(this);
+        }
+    }
+
+    // True only when every file was written.
+    private Task<bool> SaveAsync()
+    {
+        if (_saveTask is { IsCompleted: false } || !ViewModel.CanSave)
+        {
+            return Task.FromResult(false);
+        }
+
+        _saveTask = PickAndConvertAsync();
+        return _saveTask;
+    }
+
+    private async Task<bool> PickAndConvertAsync()
+    {
+        IReadOnlyList<DocumentItem> documents = ViewModel.DocumentsToConvert();
+        bool filePerDocument = ViewModel.Grouping == OutputGrouping.FilePerDocument && documents.Count > 1;
+        bool ask = ViewModel.Location == OutputLocation.Ask;
+
+        // Null with BesideDocuments: the view model places the files beside the documents.
+        string? pickedPath = null;
+        if (ask)
+        {
+            pickedPath = filePerDocument ? await PickFolderAsync() : await PickSaveFileAsync(documents);
+            if (pickedPath is null)
+            {
+                return false;
+            }
+        }
+
+        SaveSuccessInfoBar.IsOpen = false;
+        ViewModel.ErrorMessage = null;
+        using var cancellation = new CancellationTokenSource();
+        _saveCancellation = cancellation;
+        SaveResult result;
+        try
+        {
+            result = filePerDocument
+                ? await ViewModel.SaveFilePerDocumentAsync(pickedPath, cancellation.Token)
+                : await ViewModel.SaveOneFileAsync(pickedPath, cancellation.Token);
+        }
+        finally
+        {
+            _saveCancellation = null;
+        }
+
+        if (result.Failure is not null && !result.WasCancelled)
+        {
+            AppLog.LogError("SaveAsync", result.Failure);
+            ViewModel.ErrorMessage = string.Format(ResourceLoader.GetString("SaveFailedFormat"), result.Failure.Message);
+        }
+
+        if (result.SavedPaths.Count == 0)
+        {
+            if (!filePerDocument && pickedPath is not null)
+            {
+                DeleteEmptySavePlaceholder(pickedPath);
+            }
+
+            return false;
+        }
+
+        ShowSaved(result);
+        return result.Failure is null;
+    }
+
+    // The picker's own overwrite prompt covers an existing file, so the name it returns is used as
+    // it is. A single document suggests its own name; several, a date stamp (OutputNaming).
+    private async Task<string?> PickSaveFileAsync(IReadOnlyList<DocumentItem> documents)
+    {
+        string extension = ViewModel.Encoding.Extension;
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.MusicLibrary,
+            SettingsIdentifier = "SaveFile",
+        };
+        picker.FileTypeChoices.Add(
+            ResourceLoader.GetString($"FileType{ViewModel.OutputFormat}Label"), new List<string> { extension });
+
+        string desiredName = OutputNaming.OneFileStem(documents.Select(item => item.SourcePath).ToList()) + extension;
+        string resolvedName = ViewModel.FolderPath is not null
+            ? OutputNaming.ResolveCollision(ViewModel.FolderPath, desiredName)
+            : desiredName;
+
+        // SuggestedFileName excludes the extension; the picker adds it from FileTypeChoices.
+        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(resolvedName);
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        StorageFile? file = await picker.PickSaveFileAsync();
+        return file?.Path;
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.MusicLibrary,
+            SettingsIdentifier = "SaveFolder",
+        };
+        picker.FileTypeFilter.Add("*");
+
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        StorageFolder? folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    // FileSavePicker creates an empty file at a newly chosen path the moment the user picks it, so
+    // a failed or cancelled save leaves that behind. Only an empty file is removed: a non-empty one
+    // is audio the user chose to replace, which the save never touched (ClickTo: PDF).
+    private static void DeleteEmptySavePlaceholder(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists && info.Length == 0)
+            {
+                info.Delete();
+            }
+        }
+        catch (IOException)
+        {
+            // An empty leftover is untidy but harmless.
+        }
+    }
+
+    private void ShowSaved(SaveResult result)
+    {
+        _savedPaths = result.SavedPaths;
+        bool complete = result.Failure is null;
+        SaveSuccessInfoBar.Title = ResourceLoader.GetString(complete ? "SaveDoneTitle" : "SaveStoppedTitle");
+        SaveSuccessInfoBar.Severity = complete ? InfoBarSeverity.Success : InfoBarSeverity.Informational;
+        SaveSuccessInfoBar.Message = complete
+            ? result.FileCount == 1
+                ? Path.GetFileName(result.SavedPaths[0])
+                : string.Format(ResourceLoader.GetString("SaveDoneFilesFormat"), result.FileCount)
+            : string.Format(ResourceLoader.GetString("SaveStoppedFormat"), result.SavedPaths.Count, result.FileCount);
+
+        // Open plays one file; for several, Show in folder is the way in.
+        OpenSavedFileButton.Visibility = result.SavedPaths.Count == 1 ? Visibility.Visible : Visibility.Collapsed;
+        SaveSuccessInfoBar.IsOpen = true;
+    }
+
+    private void OpenSavedFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_savedPaths.Count > 0)
+        {
+            Process.Start(new ProcessStartInfo(_savedPaths[0]) { UseShellExecute = true });
+        }
+    }
+
+    private void ShowSavedFileInFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_savedPaths.Count > 0)
+        {
+            Process.Start("explorer.exe", $"/select,\"{_savedPaths[0]}\"");
+        }
+    }
+
+    private async void AppWindow_Closing(
+        Microsoft.UI.Windowing.AppWindow sender,
+        Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_closeConfirmed)
+        {
+            return;
+        }
+
+        if (ViewModel.IsSaving)
+        {
+            args.Cancel = true;
+            if (await ShowDialogAsync(StopConvertingDialog) == ContentDialogResult.Primary)
+            {
+                // Waits for the save to delete its temp files before the window, and the engines
+                // it is speaking through, go.
+                _saveCancellation?.Cancel();
+                await _saveTask!;
+                CloseWithoutAsking();
+            }
+
+            return;
+        }
+
+        if (!ViewModel.HasUnsavedChanges)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        bool shouldClose = await ShowDialogAsync(CloseConfirmDialog) switch
+        {
+            ContentDialogResult.Primary => await SaveAsync(),
+            ContentDialogResult.Secondary => true,
+            _ => false,
+        };
+
+        if (shouldClose)
+        {
+            CloseWithoutAsking();
+        }
+    }
+
+    // Only one ContentDialog can be open per window; ShowAsync throws if About is still up.
+    private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        AboutDialog.Hide();
+        dialog.XamlRoot = RootGrid.XamlRoot;
+        return await dialog.ShowAsync();
+    }
+
+    private void CloseWithoutAsking()
+    {
+        _closeConfirmed = true;
+        Close();
     }
 
     private async void AddDocumentsButton_Click(object sender, RoutedEventArgs e)
@@ -250,7 +523,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Undo works wherever focus is, not only in the list.
+    // Undo works wherever focus is, not only in the list, and so does Enter for Save (spec §0.3).
+    // Enter is left alone on a button or a combo box, which act on it themselves (it would start
+    // a preview and a save at once), and while a dialog, menu or drop-down is open.
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
@@ -259,6 +534,13 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.Undo();
             e.Handled = true;
+        }
+        else if (e.Key == VirtualKey.Enter
+            && e.OriginalSource is not (ButtonBase or ComboBox)
+            && VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Count == 0)
+        {
+            e.Handled = true;
+            _ = SaveThenOfferRatingAsync();
         }
     }
 }

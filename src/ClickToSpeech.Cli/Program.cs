@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Documents;
 using ClickToSpeech.Core.Synthesis;
 using ClickToSpeech.Core.Voices;
@@ -70,7 +71,7 @@ if (listVoices)
 
 if (inputPath is null || outputPath is null)
 {
-    Console.Error.WriteLine("Usage: ClickToSpeech.Cli --input <document> --output <output.mp3> [--voice <name>]");
+    Console.Error.WriteLine("Usage: ClickToSpeech.Cli --input <document> --output <output.mp3|.m4a|.wav> [--voice <name>]");
     Console.Error.WriteLine("       ClickToSpeech.Cli --input <document> --text");
     Console.Error.WriteLine("       ClickToSpeech.Cli --list-voices");
     Console.Error.WriteLine();
@@ -99,17 +100,37 @@ var stopwatch = Stopwatch.StartNew();
 var progress = new Progress<ConversionProgress>(done =>
     Console.Error.Write($"\rSegment {done.SegmentsDone}/{done.SegmentCount}"));
 
+// The format follows the output's extension; anything other than .m4a or .wav is MP3.
+AudioFormat format = Path.GetExtension(outputPath).ToLowerInvariant() switch
+{
+    ".m4a" => AudioFormat.M4a,
+    ".wav" => AudioFormat.Wav,
+    _ => AudioFormat.Mp3,
+};
+
 IReadOnlyList<SegmentTiming> timings;
 try
 {
-    timings = await SpeechConverter.ConvertToMp3Async(
-        inputPath,
-        outputPath,
+    IReadOnlyList<SpeechSegment> segments = Segmenter.Split(DocumentReader.ReadBlocks(inputPath));
+    if (segments.Count == 0)
+    {
+        Console.Error.WriteLine($"'{Path.GetFileName(inputPath)}' has no text to read aloud.");
+        return 1;
+    }
+
+    var output = new AudioOutput(
+        segments,
+        Path.GetFullPath(outputPath),
+        new AudioTags(Path.GetFileNameWithoutExtension(inputPath), chosen.Name));
+    ConvertedAudio converted = await SpeechConverter.ConvertAsync(
+        output,
+        new AudioEncoding(format),
         engines.ProviderFor(chosen),
         chosen,
         new VoiceSettings(),
         progress,
         CancellationToken.None);
+    timings = converted.Timings;
 }
 catch (Exception ex) when (DocumentReader.IsUnreadableDocument(ex) || ex is InvalidOperationException)
 {

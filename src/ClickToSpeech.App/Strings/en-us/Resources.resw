@@ -147,9 +147,58 @@
     <value>{0} item(s) skipped: {1}</value>
     <comment>{0} = count, {1} = comma-separated file names</comment>
   </data>
-  <data name="SaveSuccessInfoBar.Title" xml:space="preserve"><value>Saved</value></data>
+  <data name="SaveDoneTitle" xml:space="preserve"><value>Saved</value></data>
+  <data name="SaveDoneFilesFormat" xml:space="preserve"><value>{0} files</value></data>
+  <data name="SaveStoppedTitle" xml:space="preserve"><value>Stopped</value></data>
+  <data name="SaveStoppedFormat" xml:space="preserve"><value>{0} of {1} files were saved.</value></data>
   <data name="OpenSavedFileButton.Content" xml:space="preserve"><value>Open</value></data>
   <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="SaveFailedFormat" xml:space="preserve"><value>The audio couldn't be saved. {0}</value></data>
+
+  <!-- Options panel (spec §4.5) -->
+  <data name="FormatComboBox.Header" xml:space="preserve"><value>Format</value></data>
+  <data name="FormatMp3Item.Content" xml:space="preserve"><value>MP3</value></data>
+  <data name="FormatM4aItem.Content" xml:space="preserve"><value>M4A (AAC)</value></data>
+  <data name="FormatWavItem.Content" xml:space="preserve"><value>WAV (lossless)</value></data>
+  <data name="QualityComboBox.Header" xml:space="preserve"><value>Quality</value></data>
+  <data name="QualityComboBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>WAV is lossless, so it has no quality setting</value></data>
+  <data name="QualitySpokenItem.Content" xml:space="preserve"><value>Spoken (64 kbps)</value></data>
+  <data name="QualityStandardItem.Content" xml:space="preserve"><value>Standard (128 kbps)</value></data>
+  <data name="GroupingComboBox.Header" xml:space="preserve"><value>Files</value></data>
+  <data name="GroupingOneFileItem.Content" xml:space="preserve"><value>One file</value></data>
+  <data name="GroupingFilePerDocumentItem.Content" xml:space="preserve"><value>One per document</value></data>
+  <data name="LocationComboBox.Header" xml:space="preserve"><value>Save to</value></data>
+  <data name="LocationAskItem.Content" xml:space="preserve"><value>Ask each time</value></data>
+  <data name="LocationBesideDocumentsItem.Content" xml:space="preserve"><value>Next to the documents</value></data>
+  <data name="NamingComboBox.Header" xml:space="preserve"><value>File names</value></data>
+  <data name="NamingComboBox.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>For one file per document. Numbers keep the list's order on a phone or in a car.</value></data>
+  <data name="NamingDocumentNameItem.Content" xml:space="preserve"><value>Document name</value></data>
+  <data name="NamingNumberedItem.Content" xml:space="preserve"><value>01 Document name</value></data>
+
+  <!-- Save picker file types, by AudioFormat -->
+  <data name="FileTypeMp3Label" xml:space="preserve"><value>MP3 audio</value></data>
+  <data name="FileTypeM4aLabel" xml:space="preserve"><value>M4A audio</value></data>
+  <data name="FileTypeWavLabel" xml:space="preserve"><value>WAV audio</value></data>
+
+  <!-- Progress row (spec §4.5) -->
+  <data name="SaveProgressFormat" xml:space="preserve"><value>Segment {0:N0} of {1:N0} &#183; {2} of {3}</value></data>
+  <data name="SaveProgressNoTotalFormat" xml:space="preserve"><value>Segment {0:N0} of {1:N0}</value></data>
+  <data name="SaveFinishingFormat" xml:space="preserve"><value>Saving {0}&#8230;</value></data>
+  <data name="DurationMinutesFormat" xml:space="preserve"><value>{0} min</value></data>
+  <data name="DurationHoursFormat" xml:space="preserve"><value>{0} h {1} min</value></data>
+  <data name="SaveProgressBar.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Conversion progress</value></data>
+  <data name="CancelSaveButton.Content" xml:space="preserve"><value>Cancel</value></data>
+
+  <!-- Close prompts (spec §0.3) -->
+  <data name="CloseConfirmDialog.Title" xml:space="preserve"><value>Save before closing?</value></data>
+  <data name="CloseConfirmDialog.Content" xml:space="preserve"><value>These documents haven't been saved as audio yet. If you close without saving, the list and its order will be lost.</value></data>
+  <data name="CloseConfirmDialog.PrimaryButtonText" xml:space="preserve"><value>Save</value></data>
+  <data name="CloseConfirmDialog.SecondaryButtonText" xml:space="preserve"><value>Don't save</value></data>
+  <data name="CloseConfirmDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
+  <data name="StopConvertingDialog.Title" xml:space="preserve"><value>Stop converting?</value></data>
+  <data name="StopConvertingDialog.Content" xml:space="preserve"><value>The audio isn't finished. If you close now, the file being converted is discarded.</value></data>
+  <data name="StopConvertingDialog.PrimaryButtonText" xml:space="preserve"><value>Stop and close</value></data>
+  <data name="StopConvertingDialog.CloseButtonText" xml:space="preserve"><value>Keep converting</value></data>
 
   <!-- Launch failures (App.xaml.cs) -->
   <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
