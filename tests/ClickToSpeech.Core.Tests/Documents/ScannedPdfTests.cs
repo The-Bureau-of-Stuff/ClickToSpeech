@@ -1,9 +1,11 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using ClickToSpeech.Core.Documents;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
 using UglyToad.PdfPig.Fonts.Standard14Fonts;
 using UglyToad.PdfPig.Writer;
 using Windows.Data.Pdf;
+using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 
@@ -36,16 +38,11 @@ public sealed class ScannedPdfTests : IDisposable
     public async Task ReadBlocks_ScannedPage_ReadsItsTextAndReportsTheOnePageRecognised()
     {
         Assert.True(PdfReader.CanRecognizeText, "No Windows language with text recognition is installed.");
-        string scan = Path.Combine(folder, "scan.pdf");
-        using (var builder = new PdfDocumentBuilder())
-        {
-            builder.AddPage(PageSize.A4).AddPng(await RenderPngAsync(WriteTypeset(LetterLines)), FullPage);
-            File.WriteAllBytes(scan, builder.Build());
-        }
-
+        string scan = WriteScan(await RenderPngAsync(WriteTypeset(LetterLines)));
         var reports = new List<RecognitionProgress>();
 
-        IReadOnlyList<DocumentBlock> blocks = PdfReader.ReadBlocks(scan, new SynchronousProgress<RecognitionProgress>(reports.Add));
+        IReadOnlyList<DocumentBlock> blocks =
+            PdfReader.ReadBlocks(scan, new SynchronousProgress<RecognitionProgress>(reports.Add));
 
         Assert.Equal(string.Join(' ', LetterLines), Assert.Single(blocks).Text);
         Assert.Equal([new RecognitionProgress(1, 1)], reports);
@@ -75,7 +72,55 @@ public sealed class ScannedPdfTests : IDisposable
         Assert.Equal([new RecognitionProgress(1, 1)], reports);
     }
 
+    // A landscape page scanned lying on its side. Read as it lies it is junk ("o 3 o a: 3 o 3"), with
+    // no word of three letters, so it is read again a quarter turn round.
+    [Fact]
+    public async Task ReadBlocks_PageScannedOnItsSide_IsReadTurnedUpright()
+    {
+        byte[] onItsSide = await TurnQuarterAsync(await RenderPngAsync(WriteTypeset(LetterLines)));
+        string scan = WriteScan(onItsSide, landscape: true);
+
+        Assert.Equal(string.Join(' ', LetterLines), Assert.Single(PdfReader.ReadBlocks(scan)).Text);
+    }
+
+    // Removing a document mid-read stops its OCR before the next page, not after the last.
+    [Fact]
+    public async Task ReadBlocks_CancelledAfterTheFirstPage_StopsBeforeTheSecond()
+    {
+        byte[] page = await RenderPngAsync(WriteTypeset(LetterLines));
+        string scan = WriteScan(page, page);
+        using var cancellation = new CancellationTokenSource();
+        var reports = new List<RecognitionProgress>();
+        var progress = new SynchronousProgress<RecognitionProgress>(report =>
+        {
+            reports.Add(report);
+            cancellation.Cancel();
+        });
+
+        Assert.Throws<OperationCanceledException>(() => PdfReader.ReadBlocks(scan, progress, cancellation.Token));
+        Assert.Equal([new RecognitionProgress(1, 2)], reports);
+    }
+
     private static readonly PdfRectangle FullPage = new(0, 0, 595, 842);
+
+    // Each picture alone on an A4 page, as a copier's scan is.
+    private string WriteScan(params byte[][] pngs) => WriteScan(pngs, landscape: false);
+
+    private string WriteScan(byte[] png, bool landscape) => WriteScan([png], landscape);
+
+    private string WriteScan(byte[][] pngs, bool landscape)
+    {
+        string path = Path.Combine(folder, $"scan-{Guid.NewGuid()}.pdf");
+        using var builder = new PdfDocumentBuilder();
+        foreach (byte[] png in pngs)
+        {
+            builder.AddPage(PageSize.A4, isPortrait: !landscape)
+                .AddPng(png, landscape ? new PdfRectangle(0, 0, 842, 595) : FullPage);
+        }
+
+        File.WriteAllBytes(path, builder.Build());
+        return path;
+    }
 
     // The page as a program writes it, with a text layer; rendered, it becomes the scan.
     private string WriteTypeset(string[] lines)
@@ -102,10 +147,28 @@ public sealed class ScannedPdfTests : IDisposable
         using PdfPage page = document.GetPage(0);
         using var stream = new InMemoryRandomAccessStream();
         await page.RenderToStreamAsync(stream, new PdfPageRenderOptions { DestinationWidth = 1240 });
-        var png = new byte[stream.Size];
+        return await ReadAllBytesAsync(stream);
+    }
+
+    private static async Task<byte[]> TurnQuarterAsync(byte[] png)
+    {
+        using var source = new InMemoryRandomAccessStream();
+        await source.WriteAsync(png.AsBuffer());
+        source.Seek(0);
+        BitmapDecoder decoder = await BitmapDecoder.CreateAsync(source);
+        using var turned = new InMemoryRandomAccessStream();
+        BitmapEncoder encoder = await BitmapEncoder.CreateForTranscodingAsync(turned, decoder);
+        encoder.BitmapTransform.Rotation = BitmapRotation.Clockwise90Degrees;
+        await encoder.FlushAsync();
+        return await ReadAllBytesAsync(turned);
+    }
+
+    private static async Task<byte[]> ReadAllBytesAsync(IRandomAccessStream stream)
+    {
+        var bytes = new byte[stream.Size];
         stream.Seek(0);
         using Stream reader = stream.AsStreamForRead();
-        await reader.ReadExactlyAsync(png);
-        return png;
+        await reader.ReadExactlyAsync(bytes);
+        return bytes;
     }
 }

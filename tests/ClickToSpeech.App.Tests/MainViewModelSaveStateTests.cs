@@ -79,4 +79,37 @@ public class MainViewModelSaveStateTests
 
         Assert.True(viewModel.HasUnsavedChanges);
     }
+
+    // The text pane keeps its last values when nothing is shown, so removing the document shown left
+    // its text (or "Recognising text: 15 of 40") on screen beside a list without it.
+    [Fact]
+    public void RemoveSelected_TheDocumentShown_ShowsAnother()
+    {
+        MainViewModel viewModel = CreateViewModelWithVoice();
+        var first = new DocumentItem("first.txt");
+        var second = new DocumentItem("second.txt");
+        first.ApplyText(SomeText);
+        second.ApplyText(SomeText);
+        viewModel.Documents.Add(first);
+        viewModel.Documents.Add(second);
+        viewModel.SelectedDocument = first;
+
+        viewModel.RemoveSelected([first]);
+
+        Assert.Same(second, viewModel.SelectedDocument);
+    }
+
+    [Fact]
+    public void Undo_RemovalOfTheOnlyDocument_ShowsItAgain()
+    {
+        MainViewModel viewModel = CreateViewModelWithVoice();
+        var only = new DocumentItem("only.txt");
+        only.ApplyText(SomeText);
+        viewModel.Documents.Add(only);
+        viewModel.RemoveSelected([only]);
+
+        viewModel.Undo();
+
+        Assert.Same(only, viewModel.SelectedDocument);
+    }
 }

@@ -292,10 +292,17 @@ people.
 - **Any PDF page with no text is read by Windows' own OCR** (`Windows.Media.Ocr`, offline, the
   engine ClickTo: PDF uses), page by page, so a typeset document with one scanned page (a signed
   form) is read whole. Text drawn as shapes is caught the same way. The page is rendered by
-  `Windows.Data.Pdf` at 2.5× its size in DIPs (about 2000 px across an A4 page before display
-  scaling), shrunk if over the engine's limit. The engine uses the user's profile languages that
-  have recognition installed; with none, the page stays empty and the message says how to add one.
-  A page OCR found nothing on gets its own message.
+  `Windows.Data.Pdf` and scaled to exactly 300 dpi (2480 px across A4), shrunk if over the
+  engine's limit. The render alone is enlarged by display scaling (asked for 1985 px, it came back
+  2778), so the scaling step keeps recognition the same on every display. The engine uses the
+  user's profile languages that have recognition installed; with none, the page stays empty and
+  the message says how to add one. A page OCR found nothing on gets its own message.
+- **A page scanned on its side is turned.** Read as it lies, a sideways page is junk with no word
+  of three letters ("o 3 o a: 3 o 3"; 0 of 40 words, against 193 of 301 upright). A page whose
+  reading has words but under a quarter of them three letters or more is read again at the other
+  three quarter turns, and the reading with the most such words kept. **An upside-down page is not
+  caught:** it reads as letter-runs ("SJÖUO!UPDJd buppng", 108 of 229), and telling those from
+  words needs a dictionary.
 - **The recognised lines go through M2's paragraph builder and running-text filter**, so headings,
   de-hyphenation, list items and running headers are handled as for a text layer. The engine's
   line order is kept: it reads a column or a letterhead's right-hand block as a region of its own.
@@ -304,18 +311,24 @@ people.
   whose middles are within half a line height and at most 1.5 line heights apart (by the shorter of
   the two, so a tall logo never reaches the address beside it) are joined left to right, in the
   place of the widest piece. Before this, 556 of 1 200 sentences of a 40-page test scan came out
-  whole; after, 1 165, the rest the engine misreading "11" as "1 1".
+  whole; after, 1 159. Of the 41 left, 37 are the engine misreading "11" as "1 1" or "I I", and 4
+  a lowercase "page" or a dropped page number, which also breaks the paragraph there.
 - **Sizes are relative to the page.** An OCR box is tight around its ink, so a line of short
   letters ("contract.", 33 px against 55) would be dropped as small print, and a page scanned at
   9.6 pt beside 13 pt pages was dropped whole. Each line is sized against its own page's usual line
   height, never below it, and that height is given the document's body size (12 pt with no text
   layer at all): a much larger line can still be a heading, no line is dropped for being small.
-- **Measured:** 0.35–0.6 s a page (the letter's 3 pages in 2.3 s with start-up; the 40-page scan in
-  17 s). A document row shows "Recognising text: 12 of 40 scanned pages" meanwhile; the count is of scanned
-  pages alone. The M2 corpus extracts unchanged: its 5 (IPCC) and 12 (*Origin*) pages without text
-  are now OCR'd and gave nothing kept.
+- **Measured:** about 0.5 s a page (the letter's 3 pages in 2.3 s with start-up; the 40-page scan
+  in 20 s), so a 568-page book scan would take about 5 minutes (not run). A document row shows
+  "Recognising text: 12 of 40 scanned pages" meanwhile; the count is of scanned pages alone. The M2
+  corpus extracts unchanged: its 5 (IPCC) and 12 (*Origin*) pages without text are now OCR'd and
+  gave nothing kept.
+- **Removing a document stops its OCR** before the next page (CPU went from a full core to none),
+  and so does closing the window. Undoing the removal reads it again from the start.
 - **Not handled:** tables read as one column then the next, as for a text layer; a letterhead's
-  right-hand block can follow the salutation; a logo's lettering is read ("g CAMERON").
+  right-hand block can follow the salutation; a logo's lettering is read ("C CAMERON DESIGN AND
+  CONSTRUCTION"); upside-down pages; a scan in a language the user's profile lacks is read with
+  the profile's language (not tested).
 
 ### 4.3 Voices — the dual-engine design
 

@@ -30,6 +30,13 @@ public partial class MainViewModel : ObservableObject
     private readonly UndoStack<Action> _undoStack = new(capacity: 20);
     private readonly SemaphoreSlim _readSemaphore = new(MaxConcurrentReads);
 
+    // Each read in progress, so removing its document or closing the window stops it: a long scan's
+    // OCR would otherwise run on for minutes after the user had let the document go.
+    private readonly Dictionary<DocumentItem, CancellationTokenSource> _reads = [];
+
+    // Documents whose read was stopped by their removal, to read again if an undo puts them back.
+    private readonly HashSet<DocumentItem> _stoppedReads = [];
+
     // One timing per voice and rate, kept for the session: the rate slider returns to values it
     // has had, and each timing costs a synthesis. Kept as tasks so the documents of one load,
     // finishing together, share the first measurement rather than each starting one.
@@ -252,6 +259,7 @@ public partial class MainViewModel : ObservableObject
                 Documents.Remove(item);
             }
             _suppressCollectionTracking = false;
+            StopReading(added);
             RefreshListState();
         });
 
@@ -286,18 +294,67 @@ public partial class MainViewModel : ObservableObject
 
     private async Task ReadAsync(DocumentItem item)
     {
-        await _readSemaphore.WaitAsync();
+        using var cancellation = new CancellationTokenSource();
+        _reads[item] = cancellation;
+        bool stopped = false;
         try
         {
-            var recognition = new Progress<RecognitionProgress>(progress => item.Recognition = progress);
+            await _readSemaphore.WaitAsync(cancellation.Token);
+            try
+            {
+                await ReadIntoAsync(item, cancellation.Token);
+            }
+            finally
+            {
+                _readSemaphore.Release();
+            }
+        }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            stopped = true;
+        }
+        finally
+        {
+            _reads.Remove(item);
+        }
 
+        if (stopped)
+        {
+            // An undo can put the document back before its stopped read has finished; it is read
+            // again from the start.
+            if (Documents.Contains(item))
+            {
+                await ReadAsync(item);
+            }
+            else
+            {
+                _stoppedReads.Add(item);
+            }
+
+            return;
+        }
+
+        OnPropertyChanged(nameof(CanPreview));
+        OnPropertyChanged(nameof(CanSave));
+        await RefreshEstimatesAsync();
+    }
+
+    // Fills the row with the document's text, or the reason it has none. Only a stop is thrown.
+    private async Task ReadIntoAsync(DocumentItem item, CancellationToken cancellationToken)
+    {
+        item.Recognition = null;
+        var recognition = new Progress<RecognitionProgress>(progress => item.Recognition = progress);
+        try
+        {
             // Null when the file has gone. Checked after this document's turn to read comes, not
             // before it waits, and off the UI thread, where a share that has gone offline can
             // block for seconds. Checked at all because the readers disagree on how they report
             // it: PdfPig throws InvalidOperationException ("No file exists at"), which would be
             // logged as a bug.
             IReadOnlyList<DocumentBlock>? blocks = await Task.Run(
-                () => File.Exists(item.SourcePath) ? DocumentReader.ReadBlocks(item.SourcePath, recognition) : null);
+                () => File.Exists(item.SourcePath)
+                    ? DocumentReader.ReadBlocks(item.SourcePath, recognition, cancellationToken)
+                    : null);
             if (blocks is null)
             {
                 item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
@@ -311,7 +368,7 @@ public partial class MainViewModel : ObservableObject
                 item.ApplyText(blocks);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             // An unreadable file is an error row, never a crash (app-conventions.md → Bad files);
             // anything else a reader throws is logged as the bug it is, but still costs only that row.
@@ -328,15 +385,23 @@ public partial class MainViewModel : ObservableObject
 
             item.ApplyError(missing ? AppStrings.Get("DocumentMissingMessage") : DescribeReadError(ex));
         }
-        finally
-        {
-            _readSemaphore.Release();
-        }
-
-        OnPropertyChanged(nameof(CanPreview));
-        OnPropertyChanged(nameof(CanSave));
-        await RefreshEstimatesAsync();
     }
+
+    private void StopReading(IEnumerable<DocumentItem> items)
+    {
+        foreach (DocumentItem item in items)
+        {
+            if (_reads.TryGetValue(item, out CancellationTokenSource? cancellation))
+            {
+                cancellation.Cancel();
+            }
+        }
+    }
+
+    // After an undo puts documents back: any whose read was stopped, and has finished stopping, is
+    // read again. One still stopping restarts itself (ReadAsync).
+    private void ReadAgainIfStopped(IEnumerable<DocumentItem> items) =>
+        _ = ReadAllAsync(items.Where(_stoppedReads.Remove).ToList());
 
     // A PDF with no text was read by OCR too, unless Windows has no language that recognises text.
     private static string NoTextMessageKey(string path) =>
@@ -398,6 +463,7 @@ public partial class MainViewModel : ObservableObject
             Documents.Remove(item);
         }
         _suppressCollectionTracking = false;
+        StopReading(removed.Select(x => x.Item));
         RefreshListState();
 
         _undoStack.Push(() =>
@@ -408,6 +474,7 @@ public partial class MainViewModel : ObservableObject
                 Documents.Insert(Math.Min(index, Documents.Count), item);
             }
             _suppressCollectionTracking = false;
+            ReadAgainIfStopped(removed.Select(x => x.Item));
             RefreshListState();
         });
     }
@@ -519,6 +586,15 @@ public partial class MainViewModel : ObservableObject
     {
         ShowEmptyState = Documents.Count == 0;
         _changeVersion++;
+
+        // The text pane's bindings keep their last values when SelectedDocument is null, so removing
+        // the document shown would leave its text, or its "Recognising text" line, on screen. While
+        // there are documents, one is always shown; an undo that puts one back shows it.
+        if (SelectedDocument is null || !Documents.Contains(SelectedDocument))
+        {
+            SelectedDocument = Documents.FirstOrDefault();
+        }
+
         OnPropertyChanged(nameof(CanPreview));
         OnPropertyChanged(nameof(CanSave));
         UpdateSummary();
@@ -905,6 +981,7 @@ public partial class MainViewModel : ObservableObject
     {
         _isShutDown = true;
         _previewCancellation?.Cancel();
+        StopReading(_reads.Keys.ToList());
         if (_previewPlayer is null)
         {
             return;

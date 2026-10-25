@@ -20,9 +20,12 @@ public static class PdfReader
     // A page with no text of its own, a scan or text drawn as shapes, is read by OCR, page by page,
     // so a typeset report with one scanned page (a signed form, say) is read whole. The text pages
     // are read first, for the body size the scanned ones are measured against. RecognitionProgress
-    // counts the scanned pages alone.
+    // counts the scanned pages alone. Cancellation is checked before each scanned page, the only
+    // part long enough to need it: a 568-page scan takes minutes.
     public static IReadOnlyList<DocumentBlock> ReadBlocks(
-        string path, IProgress<RecognitionProgress>? recognition = null)
+        string path,
+        IProgress<RecognitionProgress>? recognition = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -37,6 +40,7 @@ public static class PdfReader
                 double bodySize = typeset.Count > 0 ? PdfParagraphs.BodyFontSize(typeset) : DefaultBodySize;
                 for (int done = 0; done < textless.Count; done++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     pages[textless[done]] = scanned.ReadPage(textless[done], bodySize);
                     recognition?.Report(new RecognitionProgress(done + 1, textless.Count));
                 }
