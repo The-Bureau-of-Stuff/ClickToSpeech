@@ -575,7 +575,7 @@ don't sandbox a `runFullTrust` app.
 - [ ] Paragraph and heading breaks are audible as pauses, not run together
 - [ ] Concatenated output has no audible seam at segment joins
 - [ ] Multiple documents convert to one continuous file or one file each, as chosen
-- [ ] Output metadata (title, artist, album) is populated and shows correctly on a phone
+- [x] Output metadata (title, artist, album) is populated and shows correctly on a phone (0.7.2 MP3 on Android, 2026-10-25)
 - [ ] Conversion is cancellable within one segment and leaves no temp or partial files
 - [ ] Source documents are byte-identical after every operation
 - [ ] A document with no extractable text is reported clearly, not as a silent audio file
