@@ -22,6 +22,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Test fixtures both projects use; compiled into each rather than made a project of their own. -->
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\ClickToSpeech.Core\ClickToSpeech.Core.csproj" />
   </ItemGroup>
 
