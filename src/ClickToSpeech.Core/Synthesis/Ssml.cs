@@ -12,7 +12,9 @@ public static class Ssml
 {
     public static string ForText(string text, string language, VoicePitch pitch = VoicePitch.Medium)
     {
-        string body = SecurityElement.Escape(text);
+        // Each sentence marked, so a voice that misreads a full stop ("Hyper-V.") still pauses there.
+        string body = string.Concat(
+            Segmenter.SplitSentences(text).Select(sentence => $"<s>{SecurityElement.Escape(sentence)}</s>"));
         if (pitch != VoicePitch.Medium)
         {
             body = $"<prosody pitch='{PitchKeyword(pitch)}'>{body}</prosody>";

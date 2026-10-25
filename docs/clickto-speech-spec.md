@@ -391,6 +391,13 @@ pauses and the heading rate are not SSML elements** — do not add `<break>` or 
   "-30%" left the voice unchanged) but follows the five keywords, as OneCore does, so the pitch
   control has exactly five steps: x-low, low, medium, high, x-high. Medium writes no element.
   Pitch left a clip's length unchanged in both engines (measured), so the estimate ignores it.
+- **Each sentence is marked with `<s>`** (decided after M4, 2026-10-25). Both voices read the full
+  stop in "Hyper-V. Hyper-V offers" as an initial's and ran on (Zira 265 ms against 620 ms after
+  an ordinary sentence; SAPI5 David 463 against 956); with `<s>` they paused 610 and 907 ms, and
+  an ordinary paragraph came out the same length to the millisecond. Because a marked sentence
+  overrides the voice, the split leaves a full stop to the voice where it seldom ends a sentence:
+  after an initial or dotted abbreviation standing alone ("F.", "U.S.", "e.g."), after a title or
+  label ("Dr.", "No."), and before a lowercase word.
 
 **Concatenation.** Each segment returns a `SpeechSynthesisStream` (WAV). Append PCM into one
 stream — do **not** encode per segment and join the encoded files, which produces audible seams.

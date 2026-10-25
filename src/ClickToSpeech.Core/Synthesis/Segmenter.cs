@@ -23,7 +23,7 @@ public static partial class Segmenter
             }
 
             bool continues = false;
-            foreach (string piece in PackSentences(SentenceEnds().Split(block.Text), maxCharacters))
+            foreach (string piece in PackSentences(SplitSentences(block.Text), maxCharacters))
             {
                 segments.Add(new SpeechSegment(block.Kind, piece, continues));
                 continues = true;
@@ -34,6 +34,8 @@ public static partial class Segmenter
     }
 
     public static int CountSentences(string text) => SentenceEnds().Count(text) + 1;
+
+    public static IReadOnlyList<string> SplitSentences(string text) => SentenceEnds().Split(text);
 
     private static IEnumerable<string> PackSentences(IEnumerable<string> sentences, int maxCharacters)
     {
@@ -55,9 +57,15 @@ public static partial class Segmenter
         }
     }
 
-    // The space after a sentence's closing punctuation, and any closing quote or bracket. "Dr. Smith"
-    // matches too; it costs only a slightly early cut point, since pieces are packed back up to the
-    // limit and a cut lands there only when the piece is full.
-    [GeneratedRegex(@"(?<=[.!?…][""'”’)\]]*)\s+(?=\S)")]
+    // The space after a sentence's closing punctuation, and any closing quote or bracket. Ssml marks
+    // each piece as a sentence, which overrides the voice's own judgement (it read "Hyper-V." as an
+    // initial and ran on into the next sentence), so a full stop that rarely ends one is left for the
+    // voice to judge, as before: after an initial or dotted abbreviation standing alone ("F.",
+    // "U.S.", "e.g."), after a title or label ("Dr.", "No."), or before a lowercase word ("etc. and").
+    [GeneratedRegex(
+        @"(?<=[.!?…][""'”’)\]]*)" +
+        @"(?<!(?:^|\s)(?:\p{L}\.)+[""'”’)\]]*)" +
+        @"(?<!\b(?:Mr|Mrs|Ms|Dr|Prof|St|Mt|Jr|Sr|No|Fig|vs)\.)" +
+        @"\s+(?=[^\s\p{Ll}])")]
     private static partial Regex SentenceEnds();
 }
