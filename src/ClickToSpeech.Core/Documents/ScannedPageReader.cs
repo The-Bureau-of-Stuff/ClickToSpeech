@@ -25,12 +25,14 @@ internal sealed class ScannedPageReader(WindowsPdfDocument document, OcrEngine e
 
     private const double DipsPerInch = 96;
 
-    // A page read upright with words but this small a share of real ones (three letters or more) is
-    // read again at the other quarter turns, and the reading with the most real words kept. Measured
-    // on a scanned letter: upright, 193 of 301 words; turned a quarter either way, 0 of 40. Upside
-    // down it read as letters ("SJÖUO!UPDJd buppng", 108 of 229), so an upside-down page is not
-    // caught by this.
-    private const double RealWordShare = 0.25;
+    // A page read upright with this small a share of real words (RealWordShare) is read again at the
+    // other quarter turns, and a turned reading kept only if it reaches this share itself. Measured on
+    // a scanned letter: upright, 193 of 301 words were real; turned a quarter either way, 0 of 40.
+    // Requiring the turned reading to pass, not merely to beat the upright one, keeps a correct page
+    // of short words (Chinese or Japanese, read a character at a time) from losing to turned junk;
+    // such a page still costs the three extra readings. Upside down the letter read as letter-runs
+    // ("SJÖUO!UPDJd buppng", 108 of 229), so an upside-down page is not caught by this.
+    private const double MinRealWordShare = 0.25;
 
     private static readonly BitmapRotation[] OtherTurns =
         [BitmapRotation.Clockwise90Degrees, BitmapRotation.Clockwise270Degrees, BitmapRotation.Clockwise180Degrees];
@@ -66,16 +68,18 @@ internal sealed class ScannedPageReader(WindowsPdfDocument document, OcrEngine e
 
         BitmapRotation turn = BitmapRotation.None;
         OcrResult result = Recognize(decoder, width, height, turn);
-        List<OcrWord> words = result.Lines.SelectMany(line => line.Words).ToList();
-        if (words.Count > 0 && RealWordCount(result) < words.Count * RealWordShare)
+        if (RealWordShare(result) is double uprightShare && uprightShare < MinRealWordShare)
         {
+            double bestShare = uprightShare;
             foreach (BitmapRotation otherTurn in OtherTurns)
             {
                 OcrResult turned = Recognize(decoder, width, height, otherTurn);
-                if (RealWordCount(turned) > RealWordCount(result))
+                if (RealWordShare(turned) is double turnedShare && turnedShare >= MinRealWordShare &&
+                    turnedShare > bestShare)
                 {
                     result = turned;
                     turn = otherTurn;
+                    bestShare = turnedShare;
                 }
             }
         }
@@ -106,10 +110,20 @@ internal sealed class ScannedPageReader(WindowsPdfDocument document, OcrEngine e
         return Wait(engine.RecognizeAsync(bitmap));
     }
 
-    private static int RealWordCount(OcrResult result) =>
-        result.Lines
+    // Of a reading's words with a letter in them, the share that are three letters or more and
+    // nothing else. Words of figures and symbols are left out, so a statement's columns of amounts
+    // are not taken for junk. Null when no word has a letter.
+    private static double? RealWordShare(OcrResult result)
+    {
+        List<string> lettered = result.Lines
             .SelectMany(line => line.Words)
-            .Count(word => word.Text.Length >= 3 && word.Text.All(char.IsLetter));
+            .Select(word => word.Text)
+            .Where(text => text.Any(char.IsLetter))
+            .ToList();
+        return lettered.Count == 0
+            ? null
+            : lettered.Count(text => text.Length >= 3 && text.All(char.IsLetter)) / (double)lettered.Count;
+    }
 
     private static T Wait<T>(IAsyncOperation<T> operation) => operation.AsTask().GetAwaiter().GetResult();
 

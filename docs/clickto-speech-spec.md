@@ -298,9 +298,12 @@ people.
   user's profile languages that have recognition installed; with none, the page stays empty and
   the message says how to add one. A page OCR found nothing on gets its own message.
 - **A page scanned on its side is turned.** Read as it lies, a sideways page is junk with no word
-  of three letters ("o 3 o a: 3 o 3"; 0 of 40 words, against 193 of 301 upright). A page whose
-  reading has words but under a quarter of them three letters or more is read again at the other
-  three quarter turns, and the reading with the most such words kept. **An upside-down page is not
+  of three letters ("o 3 o a: 3 o 3"; 0 of 40 words, against 193 of 301 upright). A page where
+  under a quarter of the words with letters in them are three letters or more is read again at the
+  other three quarter turns; a turned reading is kept only if it reaches a quarter itself, and the
+  best such. Words of figures don't count, so a statement's amounts don't trigger it. A page of
+  short words (Chinese or Japanese, which the engine may read a character at a time; not tested)
+  costs the three extra readings but is never replaced by turned junk. **An upside-down page is not
   caught:** it reads as letter-runs ("SJÖUO!UPDJd buppng", 108 of 229), and telling those from
   words needs a dictionary.
 - **The recognised lines go through M2's paragraph builder and running-text filter**, so headings,
