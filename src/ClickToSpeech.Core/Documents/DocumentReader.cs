@@ -8,12 +8,13 @@ public static class DocumentReader
     // .md follows (spec §4.2); the shell extension's list already has it.
     public static readonly IReadOnlyList<string> SupportedExtensions = [".txt", ".docx", ".pdf"];
 
-    public static IReadOnlyList<DocumentBlock> ReadBlocks(string path) =>
+    // recognition reports each PDF page read by OCR; nothing else takes long enough to need it.
+    public static IReadOnlyList<DocumentBlock> ReadBlocks(string path, IProgress<PageProgress>? recognition = null) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".txt" => PlainTextReader.ReadBlocks(path),
             ".docx" => DocxReader.ReadBlocks(path),
-            ".pdf" => PdfReader.ReadBlocks(path),
+            ".pdf" => PdfReader.ReadBlocks(path, recognition),
             _ => throw new NotSupportedException($"'{Path.GetFileName(path)}' is not a supported document type."),
         };
 

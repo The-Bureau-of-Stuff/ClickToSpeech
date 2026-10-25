@@ -200,6 +200,7 @@ ClickToSpeech.sln
 | Audio encoding | `MediaTranscoder` | built in | WAV → MP3 / M4A, hardware where available |
 | `.docx` text | `DocumentFormat.OpenXml` 3.5.x | MIT (Microsoft) | Already used by ClickTo: Slideshow (3.5.1) |
 | `.pdf` text | `PdfPig` | Apache 2.0 | Pure managed, no native binary, real text extraction |
+| Scanned pages | `Windows.Media.Ocr`, pages rendered by `Windows.Data.Pdf` | built in | Offline; as ClickTo: PDF uses |
 
 **Do not** bundle a neural TTS engine (see §8 item 1), and do not add any component that
 requires network access — the "works offline, nothing uploaded" property is the whole pitch and
@@ -231,7 +232,7 @@ folder's first 100 entries. PDF's version shows the verb on *every* folder, whic
 | `.txt` | Read with encoding detection (BOM, then UTF-8, then system codepage) | yes |
 | `.md` | Read, then strip markup — headings become sentences, links read as their text, code fences skipped | yes |
 | `.docx` | `DocumentFormat.OpenXml` — paragraph text in document order, headings retained as structure | yes |
-| `.pdf` | `PdfPig` — text with reading order; a paragraph split by a page break is rejoined | yes |
+| `.pdf` | `PdfPig` — text with reading order; a paragraph split by a page break is rejoined. A page with no text is read by Windows OCR | yes |
 | `.rtf` | Deferred | no |
 | `.epub` | Deferred (zip + XHTML; the natural "audiobook" input) | no |
 
@@ -255,8 +256,8 @@ opportunity to notice the extraction went wrong, and it costs nothing to display
   reading order, which reads two columns in turn whatever order the file wrote them. A scan's
   OCR layer (all text invisible) skips Docstrum, which splits jittered OCR words into blocks by
   size. The OCR engine's content order is trusted there instead, with blocks split where the text
-  climbs back up or drops clearly more than the page's usual line spacing. **No OCR is done**: a
-  scan with no text layer gives no text, and `SpeechConverter` reports it as such.
+  climbs back up or drops clearly more than the page's usual line spacing. At M2 a scan with no
+  text layer gave no text; since 2026-10-25 such pages are OCR'd (below).
 - **Lines come from content order** (`page.Letters`, not `GetWords`, which sorts by baseline),
   never Docstrum's lines, which split a skewed line out of order. Subscripts and superscripts
   are placed by position, because typesetters write them after the line: a tight small word is
@@ -282,6 +283,39 @@ opportunity to notice the extraction went wrong, and it costs nothing to display
 Validated on 2026-10-06 against an IPCC report (42 pages: running header, page numbers, side
 tab, footnotes, infographics), a two-column CVPR paper, and Internet Archive's OCR'd scan of
 *The Origin of Species* (568 pages, extracted in about 3 s).
+
+**Decided after M4, scanned pages (2026-10-25)** (`PdfReader` → `ScannedPageReader` →
+`OcrPageLayout`). A copier's scanned letter, three pages of pictures with no text layer, gave
+"No text found", and the message's advice (OCR it in another app first) is a dead end for most
+people.
+
+- **Any PDF page with no text is read by Windows' own OCR** (`Windows.Media.Ocr`, offline, the
+  engine ClickTo: PDF uses), page by page, so a typeset document with one scanned page (a signed
+  form) is read whole. Text drawn as shapes is caught the same way. The page is rendered by
+  `Windows.Data.Pdf` at 2.5× its size in DIPs (about 2000 px across an A4 page before display
+  scaling), shrunk if over the engine's limit. The engine uses the user's profile languages that
+  have recognition installed; with none, the page stays empty and the message says how to add one.
+  A page OCR found nothing on gets its own message.
+- **The recognised lines go through M2's paragraph builder and running-text filter**, so headings,
+  de-hyphenation, list items and running headers are handled as for a text layer. The engine's
+  line order is kept: it reads a column or a letterhead's right-hand block as a region of its own.
+- **Pieces of one printed line are joined.** The engine returns some lines in pieces at word gaps,
+  not always left to right, and reads a numbered list's numbers as a column before the items. Pieces
+  whose middles are within half a line height and at most 1.5 line heights apart (by the shorter of
+  the two, so a tall logo never reaches the address beside it) are joined left to right, in the
+  place of the widest piece. Before this, 556 of 1 200 sentences of a 40-page test scan came out
+  whole; after, 1 165, the rest the engine misreading "11" as "1 1".
+- **Sizes are relative to the page.** An OCR box is tight around its ink, so a line of short
+  letters ("contract.", 33 px against 55) would be dropped as small print, and a page scanned at
+  9.6 pt beside 13 pt pages was dropped whole. Each line is sized against its own page's usual line
+  height, never below it, and that height is given the document's body size (12 pt with no text
+  layer at all): a much larger line can still be a heading, no line is dropped for being small.
+- **Measured:** 0.35–0.6 s a page (the letter's 3 pages in 2.3 s with start-up; the 40-page scan in
+  17 s). A document row shows "Recognising text: page 12 of 40" meanwhile; the count is of scanned
+  pages alone. The M2 corpus extracts unchanged: its 5 (IPCC) and 12 (*Origin*) pages without text
+  are now OCR'd and gave nothing kept.
+- **Not handled:** tables read as one column then the next, as for a text layer; a letterhead's
+  right-hand block can follow the salutation; a logo's lettering is read ("g CAMERON").
 
 ### 4.3 Voices — the dual-engine design
 
@@ -502,7 +536,7 @@ Test set: **a 40-page PDF (~15 000 words)** and a 3 000-word `.docx`.
 | Metric | Target |
 |---|---|
 | Window visible after invoke | < 500 ms |
-| Text extracted and previewed, 40-page PDF | < 3 s |
+| Text extracted and previewed, 40-page PDF | < 3 s (with a text layer; a scan takes about 0.5 s a page) |
 | Voice list enumerated (both engines) | < 1 s |
 | Preview playback starts | < 800 ms |
 | Full synthesis, 15 000 words (~100 min audio) | ≥ 4× realtime (under 25 min) |

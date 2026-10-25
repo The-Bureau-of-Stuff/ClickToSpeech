@@ -289,23 +289,22 @@ public partial class MainViewModel : ObservableObject
         await _readSemaphore.WaitAsync();
         try
         {
+            var recognition = new Progress<PageProgress>(page => item.Recognition = page);
+
             // Null when the file has gone. Checked after this document's turn to read comes, not
             // before it waits, and off the UI thread, where a share that has gone offline can
             // block for seconds. Checked at all because the readers disagree on how they report
             // it: PdfPig throws InvalidOperationException ("No file exists at"), which would be
             // logged as a bug.
             IReadOnlyList<DocumentBlock>? blocks = await Task.Run(
-                () => File.Exists(item.SourcePath) ? DocumentReader.ReadBlocks(item.SourcePath) : null);
+                () => File.Exists(item.SourcePath) ? DocumentReader.ReadBlocks(item.SourcePath, recognition) : null);
             if (blocks is null)
             {
                 item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
             }
             else if (blocks.Count == 0)
             {
-                item.ApplyError(AppStrings.Get(
-                    Path.GetExtension(item.SourcePath).Equals(".pdf", StringComparison.OrdinalIgnoreCase)
-                        ? "DocumentNoTextPdfMessage"
-                        : "DocumentNoTextMessage"));
+                item.ApplyError(AppStrings.Get(NoTextMessageKey(item.SourcePath)));
             }
             else
             {
@@ -338,6 +337,12 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CanSave));
         await RefreshEstimatesAsync();
     }
+
+    // A PDF with no text was read by OCR too, unless Windows has no language that recognises text.
+    private static string NoTextMessageKey(string path) =>
+        !Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase) ? "DocumentNoTextMessage"
+        : PdfReader.CanRecognizeText ? "DocumentNoTextRecognizedMessage"
+        : "DocumentNoTextPdfMessage";
 
     private static string DescribeReadError(Exception ex) =>
         ex is IOException or UnauthorizedAccessException
@@ -673,7 +678,8 @@ public partial class MainViewModel : ObservableObject
 
         // A single document's own name; for several, the name the user gave the file.
         string? title = documents.Count == 1 ? Path.GetFileNameWithoutExtension(documents[0].SourcePath) : null;
-        var file = new PlannedFile(documents.SelectMany(item => item.Segments).ToList(), ChoosePath, title, TrackNumber: 0);
+        var file = new PlannedFile(
+            documents.SelectMany(item => item.Segments).ToList(), ChoosePath, title, TrackNumber: 0);
         return ConvertFilesAsync([file], cancellationToken);
     }
 
@@ -708,7 +714,8 @@ public partial class MainViewModel : ObservableObject
 
     // Never throws: a stop or a failure partway still reports the files already written. The work
     // runs on the thread pool; Progress<T> brings each report back to the UI thread.
-    private async Task<SaveResult> ConvertFilesAsync(IReadOnlyList<PlannedFile> files, CancellationToken cancellationToken)
+    private async Task<SaveResult> ConvertFilesAsync(
+        IReadOnlyList<PlannedFile> files, CancellationToken cancellationToken)
     {
         Voice voice = SelectedVoice!.Voice;
         var settings = new VoiceSettings(Rate, Pitch);
@@ -733,7 +740,8 @@ public partial class MainViewModel : ObservableObject
             foreach (PlannedFile file in files)
             {
                 string path = await Task.Run(file.ChoosePath, cancellationToken);
-                var tags = new AudioTags(file.Title ?? Path.GetFileNameWithoutExtension(path), voice.Name, file.TrackNumber);
+                string title = file.Title ?? Path.GetFileNameWithoutExtension(path);
+                var tags = new AudioTags(title, voice.Name, file.TrackNumber);
                 int segmentOffset = segmentsBefore;
                 TimeSpan writtenOffset = writtenBefore;
                 var progress = new Progress<ConversionProgress>(report => ShowProgress(

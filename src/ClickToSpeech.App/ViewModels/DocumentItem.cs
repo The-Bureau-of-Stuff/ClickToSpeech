@@ -54,17 +54,28 @@ public partial class DocumentItem : ObservableObject
 
     public bool HasError => ErrorDetail is not null;
 
+    // Set while a scan's pages are read by OCR, about half a second each, so a long scan shows how
+    // far it has got rather than "Reading…" for minutes.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailText))]
+    [NotifyPropertyChangedFor(nameof(StatusMessage))]
+    private PageProgress? _recognition;
+
     // Null until the current voice has been timed, and for a document with no text.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DetailText))]
     private TimeSpan? _estimatedDuration;
 
     // Shown in place of the text in the preview pane while there is none to show.
-    public string? StatusMessage => IsLoading ? AppStrings.Get("DocumentReadingText") : ErrorDetail;
+    public string? StatusMessage => IsLoading ? ReadingText : ErrorDetail;
+
+    private string ReadingText => Recognition is PageProgress page
+        ? string.Format(AppStrings.Get("DocumentRecognizingFormat"), page.Page, page.PageCount)
+        : AppStrings.Get("DocumentReadingText");
 
     // The row's second line: words and minutes, or why there are none yet.
     public string DetailText =>
-        IsLoading ? AppStrings.Get("DocumentReadingText")
+        IsLoading ? ReadingText
         : HasError ? AppStrings.Get("DocumentUnreadableText")
         : EstimatedDuration is TimeSpan duration
             ? string.Format(AppStrings.Get("DocumentWordsAndDurationFormat"), WordCount, EstimateText.Format(duration))

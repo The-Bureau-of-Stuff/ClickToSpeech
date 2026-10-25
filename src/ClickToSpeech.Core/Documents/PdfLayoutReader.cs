@@ -117,10 +117,16 @@ public static class PdfLayoutReader
     // clearly more than the page's usual line spacing (below a header, above a footer, around a
     // heading). Measured against the page's own spacing, because a running header can sit only a
     // few points further from the text than one line does from the next.
-    private static List<IReadOnlyList<Word>> SplitAtJumps(IReadOnlyList<Word> words)
+    private static List<IReadOnlyList<Word>> SplitAtJumps(IReadOnlyList<Word> words) =>
+        SplitAtJumps(GroupIntoLines(words), line => Median(line.Select(word => word.BoundingBox.Bottom)))
+            .Select(block => (IReadOnlyList<Word>)block.SelectMany(line => line).ToList())
+            .ToList();
+
+    // Lines in reading order, by their baselines in PDF points (y upwards). Also splits a page this
+    // app OCR'd itself (OcrPageLayout).
+    internal static List<List<T>> SplitAtJumps<T>(IReadOnlyList<T> lines, Func<T, double> baseline)
     {
-        List<List<Word>> lines = GroupIntoLines(words);
-        double[] baselines = lines.Select(line => Median(line.Select(word => word.BoundingBox.Bottom))).ToArray();
+        double[] baselines = lines.Select(baseline).ToArray();
         // The lower middle of the drops: gaps only ever add large ones, and on a short page (a header
         // and two lines) the upper middle is the header's gap itself.
         double[] drops = baselines.Zip(baselines.Skip(1), (above, below) => above - below)
@@ -129,8 +135,8 @@ public static class PdfLayoutReader
             .ToArray();
         double lineSpacing = drops.Length == 0 ? 0 : drops[(drops.Length - 1) / 2];
 
-        var blocks = new List<IReadOnlyList<Word>>();
-        var current = new List<Word>();
+        var blocks = new List<List<T>>();
+        var current = new List<T>();
         for (int index = 0; index < lines.Count; index++)
         {
             double drop = index == 0 ? lineSpacing : baselines[index - 1] - baselines[index];
@@ -140,7 +146,7 @@ public static class PdfLayoutReader
                 current = [];
             }
 
-            current.AddRange(lines[index]);
+            current.Add(lines[index]);
         }
 
         blocks.Add(current);

@@ -71,6 +71,7 @@
   <data name="DocumentFormatWord" xml:space="preserve"><value>Word</value></data>
   <data name="DocumentFormatText" xml:space="preserve"><value>Text</value></data>
   <data name="DocumentReadingText" xml:space="preserve"><value>Reading&#8230;</value></data>
+  <data name="DocumentRecognizingFormat" xml:space="preserve"><value>Recognising text: page {0:N0} of {1:N0}</value></data>
   <data name="DocumentUnreadableText" xml:space="preserve"><value>Can't be read aloud</value></data>
   <data name="DocumentWordsFormat" xml:space="preserve">
     <value>{0:N0} words</value>
@@ -81,7 +82,8 @@
     <comment>{0} = word count, {1} = an Estimate* string, the estimated audio length</comment>
   </data>
   <data name="DocumentNoTextMessage" xml:space="preserve"><value>This document has no text to read aloud.</value></data>
-  <data name="DocumentNoTextPdfMessage" xml:space="preserve"><value>No text was found in this PDF. If it is a scan, it needs a text layer: open it in an app that can recognise text (OCR), save it, and add it again.</value></data>
+  <data name="DocumentNoTextPdfMessage" xml:space="preserve"><value>No text was found in this PDF. If it is a scan, Windows can read it once a language with text recognition is installed: in Settings, open Time &amp; language &gt; Language &amp; region, and add your language. Then add the document again.</value></data>
+  <data name="DocumentNoTextRecognizedMessage" xml:space="preserve"><value>No text was found in this PDF, even reading its pages as pictures. It may be blank, or its writing too faint or small to make out.</value></data>
   <data name="DocumentMissingMessage" xml:space="preserve"><value>This file is no longer there. It may have been moved or deleted.</value></data>
   <data name="DocumentLockedMessage" xml:space="preserve"><value>This file couldn't be opened. If it is open in another app, close it there and add it again.</value></data>
   <data name="DocumentDamagedMessage" xml:space="preserve"><value>This file couldn't be read. It may be damaged, or not the kind of document its name says.</value></data>

@@ -36,12 +36,16 @@ for (int i = 0; i < args.Length; i++)
     }
 }
 
+// A scanned PDF is read by OCR, about half a second a page.
+var recognition = new Progress<PageProgress>(page =>
+    Console.Error.Write($"\rRecognising text: page {page.Page}/{page.PageCount}"));
+
 if (printText && inputPath is not null)
 {
     Console.OutputEncoding = Encoding.UTF8;
     try
     {
-        foreach (DocumentBlock block in DocumentReader.ReadBlocks(inputPath))
+        foreach (DocumentBlock block in DocumentReader.ReadBlocks(inputPath, recognition))
         {
             Console.WriteLine(block.Kind == BlockKind.Heading ? $"# {block.Text}" : block.Text);
             Console.WriteLine();
@@ -71,7 +75,7 @@ if (listVoices)
 
 if (inputPath is null || outputPath is null)
 {
-    Console.Error.WriteLine("Usage: ClickToSpeech.Cli --input <document> --output <output.mp3|.m4a|.wav> [--voice <name>]");
+    Console.Error.WriteLine("Usage: ClickToSpeech.Cli --input <document> --output <out.mp3|.m4a|.wav> [--voice <name>]");
     Console.Error.WriteLine("       ClickToSpeech.Cli --input <document> --text");
     Console.Error.WriteLine("       ClickToSpeech.Cli --list-voices");
     Console.Error.WriteLine();
@@ -111,7 +115,7 @@ AudioFormat format = Path.GetExtension(outputPath).ToLowerInvariant() switch
 IReadOnlyList<SegmentTiming> timings;
 try
 {
-    IReadOnlyList<SpeechSegment> segments = Segmenter.Split(DocumentReader.ReadBlocks(inputPath));
+    IReadOnlyList<SpeechSegment> segments = Segmenter.Split(DocumentReader.ReadBlocks(inputPath, recognition));
     if (segments.Count == 0)
     {
         Console.Error.WriteLine($"'{Path.GetFileName(inputPath)}' has no text to read aloud.");

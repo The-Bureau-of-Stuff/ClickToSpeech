@@ -87,7 +87,7 @@ public static partial class PdfParagraphs
     }
 
     // The size most of the document's characters are set in, to the nearest half point.
-    private static double BodyFontSize(IEnumerable<PdfTextBlock> blocks) =>
+    internal static double BodyFontSize(IEnumerable<PdfTextBlock> blocks) =>
         blocks
             .SelectMany(block => block.Lines)
             .GroupBy(line => Math.Round(line.FontSize * 2) / 2)
