@@ -34,9 +34,6 @@ public partial class MainViewModel : ObservableObject
     // OCR would otherwise run on for minutes after the user had let the document go.
     private readonly Dictionary<DocumentItem, CancellationTokenSource> _reads = [];
 
-    // Documents whose read was stopped by their removal, to read again if an undo puts them back.
-    private readonly HashSet<DocumentItem> _stoppedReads = [];
-
     // One timing per voice and rate, kept for the session: the rate slider returns to values it
     // has had, and each timing costs a synthesis. Kept as tasks so the documents of one load,
     // finishing together, share the first measurement rather than each starting one.
@@ -335,7 +332,7 @@ public partial class MainViewModel : ObservableObject
             }
             else
             {
-                _stoppedReads.Add(item);
+                item.ReadWasStopped = true;
             }
 
             return;
@@ -419,8 +416,16 @@ public partial class MainViewModel : ObservableObject
 
     // After an undo puts documents back: any whose read was stopped, and has finished stopping, is
     // read again. One still stopping restarts itself (ReadAsync).
-    private void ReadAgainIfStopped(IEnumerable<DocumentItem> items) =>
-        _ = ReadAllAsync(items.Where(_stoppedReads.Remove).ToList());
+    private void ReadAgainIfStopped(IEnumerable<DocumentItem> items)
+    {
+        List<DocumentItem> stopped = items.Where(item => item.ReadWasStopped).ToList();
+        foreach (DocumentItem item in stopped)
+        {
+            item.ReadWasStopped = false;
+        }
+
+        _ = ReadAllAsync(stopped);
+    }
 
     // A PDF with no text was read by OCR too, unless Windows has no language that recognises text.
     private static string NoTextMessageKey(string path) =>

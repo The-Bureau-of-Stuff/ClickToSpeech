@@ -61,6 +61,10 @@ public partial class DocumentItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusMessage))]
     private RecognitionProgress? _recognition;
 
+    // Its read was stopped by its removal and never finished: an undo that puts it back reads it
+    // again. Kept here, not in a list of the view model's, so it goes when the document does.
+    public bool ReadWasStopped { get; set; }
+
     // Null until the current voice has been timed, and for a document with no text.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DetailText))]
