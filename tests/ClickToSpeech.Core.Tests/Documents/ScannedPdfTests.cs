@@ -43,12 +43,12 @@ public sealed class ScannedPdfTests : IDisposable
             File.WriteAllBytes(scan, builder.Build());
         }
 
-        var reports = new List<PageProgress>();
+        var reports = new List<RecognitionProgress>();
 
-        IReadOnlyList<DocumentBlock> blocks = PdfReader.ReadBlocks(scan, new SynchronousProgress(reports.Add));
+        IReadOnlyList<DocumentBlock> blocks = PdfReader.ReadBlocks(scan, new SynchronousProgress<RecognitionProgress>(reports.Add));
 
         Assert.Equal(string.Join(' ', LetterLines), Assert.Single(blocks).Text);
-        Assert.Equal([new PageProgress(1, 1)], reports);
+        Assert.Equal([new RecognitionProgress(1, 1)], reports);
     }
 
     // A typeset document with one scanned page (a signed form) is read whole, and only the scanned
@@ -66,13 +66,13 @@ public sealed class ScannedPdfTests : IDisposable
             File.WriteAllBytes(mixed, builder.Build());
         }
 
-        var reports = new List<PageProgress>();
-        IReadOnlyList<DocumentBlock> blocks = PdfReader.ReadBlocks(mixed, new SynchronousProgress(reports.Add));
+        var reports = new List<RecognitionProgress>();
+        IReadOnlyList<DocumentBlock> blocks = PdfReader.ReadBlocks(mixed, new SynchronousProgress<RecognitionProgress>(reports.Add));
 
         Assert.Equal(
             [string.Join(' ', TypesetLines), string.Join(' ', LetterLines)],
             blocks.Select(block => block.Text));
-        Assert.Equal([new PageProgress(1, 1)], reports);
+        Assert.Equal([new RecognitionProgress(1, 1)], reports);
     }
 
     private static readonly PdfRectangle FullPage = new(0, 0, 595, 842);
@@ -107,11 +107,5 @@ public sealed class ScannedPdfTests : IDisposable
         using Stream reader = stream.AsStreamForRead();
         await reader.ReadExactlyAsync(png);
         return png;
-    }
-
-    // Progress<T> posts to the thread pool, so its reports could arrive after the call returns.
-    private sealed class SynchronousProgress(Action<PageProgress> report) : IProgress<PageProgress>
-    {
-        public void Report(PageProgress value) => report(value);
     }
 }

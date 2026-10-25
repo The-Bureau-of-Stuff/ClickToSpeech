@@ -4,8 +4,9 @@ using UglyToad.PdfPig.Exceptions;
 namespace ClickToSpeech.Core.Documents;
 
 // Reported after each scanned page is read by OCR, which takes about half a second a page where a
-// text layer takes milliseconds, so a long scan needs visible progress.
-public sealed record PageProgress(int Page, int PageCount);
+// text layer takes milliseconds, so a long scan needs visible progress. It counts the pages being
+// recognised, not the document's: a report with one scanned page among fifty is one of one.
+public sealed record RecognitionProgress(int PagesRead, int PagesToRead);
 
 public static class PdfReader
 {
@@ -18,9 +19,10 @@ public static class PdfReader
 
     // A page with no text of its own, a scan or text drawn as shapes, is read by OCR, page by page,
     // so a typeset report with one scanned page (a signed form, say) is read whole. The text pages
-    // are read first, for the body size the scanned ones are measured against. PageProgress counts
-    // the scanned pages alone.
-    public static IReadOnlyList<DocumentBlock> ReadBlocks(string path, IProgress<PageProgress>? recognition = null)
+    // are read first, for the body size the scanned ones are measured against. RecognitionProgress
+    // counts the scanned pages alone.
+    public static IReadOnlyList<DocumentBlock> ReadBlocks(
+        string path, IProgress<RecognitionProgress>? recognition = null)
     {
         try
         {
@@ -36,7 +38,7 @@ public static class PdfReader
                 for (int done = 0; done < textless.Count; done++)
                 {
                     pages[textless[done]] = scanned.ReadPage(textless[done], bodySize);
-                    recognition?.Report(new PageProgress(done + 1, textless.Count));
+                    recognition?.Report(new RecognitionProgress(done + 1, textless.Count));
                 }
             }
 

@@ -9,7 +9,8 @@ public static class DocumentReader
     public static readonly IReadOnlyList<string> SupportedExtensions = [".txt", ".docx", ".pdf"];
 
     // recognition reports each PDF page read by OCR; nothing else takes long enough to need it.
-    public static IReadOnlyList<DocumentBlock> ReadBlocks(string path, IProgress<PageProgress>? recognition = null) =>
+    public static IReadOnlyList<DocumentBlock> ReadBlocks(
+        string path, IProgress<RecognitionProgress>? recognition = null) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".txt" => PlainTextReader.ReadBlocks(path),

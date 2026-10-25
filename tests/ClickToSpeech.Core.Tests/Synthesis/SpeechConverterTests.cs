@@ -66,7 +66,7 @@ public sealed class SpeechConverterTests : IDisposable
         var reports = new List<ConversionProgress>();
 
         ConvertedAudio converted = await ConvertAsync(
-            Path.Combine(folder, "out.wav"), new FakeProvider(), progress: new SynchronousProgress(reports.Add));
+            Path.Combine(folder, "out.wav"), new FakeProvider(), progress: new SynchronousProgress<ConversionProgress>(reports.Add));
 
         Assert.Equal([1, 2, 3], reports.Select(report => report.SegmentsDone));
         Assert.All(reports, report => Assert.Equal(3, report.SegmentCount));
@@ -163,12 +163,6 @@ public sealed class SpeechConverterTests : IDisposable
 
     private static string[] TempFiles() =>
         Directory.Exists(AppDataFolders.TempRoot) ? Directory.GetFiles(AppDataFolders.TempRoot).Order().ToArray() : [];
-
-    // Progress<T> posts to the thread pool, so its reports could arrive after the call returns.
-    private sealed class SynchronousProgress(Action<ConversionProgress> report) : IProgress<ConversionProgress>
-    {
-        public void Report(ConversionProgress value) => report(value);
-    }
 
     // A second of a 440 Hz tone, loud enough to count as speech, with no quiet at either end.
     private sealed class FakeProvider(Action? onFirstCall = null, Action? onSecondCall = null) : IVoiceProvider

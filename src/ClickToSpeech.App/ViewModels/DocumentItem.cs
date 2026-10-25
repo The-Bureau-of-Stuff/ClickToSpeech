@@ -59,7 +59,7 @@ public partial class DocumentItem : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DetailText))]
     [NotifyPropertyChangedFor(nameof(StatusMessage))]
-    private PageProgress? _recognition;
+    private RecognitionProgress? _recognition;
 
     // Null until the current voice has been timed, and for a document with no text.
     [ObservableProperty]
@@ -69,8 +69,8 @@ public partial class DocumentItem : ObservableObject
     // Shown in place of the text in the preview pane while there is none to show.
     public string? StatusMessage => IsLoading ? ReadingText : ErrorDetail;
 
-    private string ReadingText => Recognition is PageProgress page
-        ? string.Format(AppStrings.Get("DocumentRecognizingFormat"), page.Page, page.PageCount)
+    private string ReadingText => Recognition is RecognitionProgress recognition
+        ? string.Format(AppStrings.Get("DocumentRecognizingFormat"), recognition.PagesRead, recognition.PagesToRead)
         : AppStrings.Get("DocumentReadingText");
 
     // The row's second line: words and minutes, or why there are none yet.

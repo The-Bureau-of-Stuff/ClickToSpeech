@@ -289,7 +289,7 @@ public partial class MainViewModel : ObservableObject
         await _readSemaphore.WaitAsync();
         try
         {
-            var recognition = new Progress<PageProgress>(page => item.Recognition = page);
+            var recognition = new Progress<RecognitionProgress>(progress => item.Recognition = progress);
 
             // Null when the file has gone. Checked after this document's turn to read comes, not
             // before it waits, and off the UI thread, where a share that has gone offline can

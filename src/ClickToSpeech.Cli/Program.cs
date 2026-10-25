@@ -37,8 +37,8 @@ for (int i = 0; i < args.Length; i++)
 }
 
 // A scanned PDF is read by OCR, about half a second a page.
-var recognition = new Progress<PageProgress>(page =>
-    Console.Error.Write($"\rRecognising text: page {page.Page}/{page.PageCount}"));
+var recognition = new Progress<RecognitionProgress>(progress =>
+    Console.Error.Write($"\rRecognising text: {progress.PagesRead}/{progress.PagesToRead} scanned pages"));
 
 if (printText && inputPath is not null)
 {

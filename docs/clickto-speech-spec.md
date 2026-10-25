@@ -311,7 +311,7 @@ people.
   height, never below it, and that height is given the document's body size (12 pt with no text
   layer at all): a much larger line can still be a heading, no line is dropped for being small.
 - **Measured:** 0.35–0.6 s a page (the letter's 3 pages in 2.3 s with start-up; the 40-page scan in
-  17 s). A document row shows "Recognising text: page 12 of 40" meanwhile; the count is of scanned
+  17 s). A document row shows "Recognising text: 12 of 40 scanned pages" meanwhile; the count is of scanned
   pages alone. The M2 corpus extracts unchanged: its 5 (IPCC) and 12 (*Origin*) pages without text
   are now OCR'd and gave nothing kept.
 - **Not handled:** tables read as one column then the next, as for a text layer; a letterhead's

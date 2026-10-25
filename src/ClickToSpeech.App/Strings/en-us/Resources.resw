@@ -71,7 +71,7 @@
   <data name="DocumentFormatWord" xml:space="preserve"><value>Word</value></data>
   <data name="DocumentFormatText" xml:space="preserve"><value>Text</value></data>
   <data name="DocumentReadingText" xml:space="preserve"><value>Reading&#8230;</value></data>
-  <data name="DocumentRecognizingFormat" xml:space="preserve"><value>Recognising text: page {0:N0} of {1:N0}</value></data>
+  <data name="DocumentRecognizingFormat" xml:space="preserve"><value>Recognising text: {0:N0} of {1:N0} scanned pages</value></data>
   <data name="DocumentUnreadableText" xml:space="preserve"><value>Can't be read aloud</value></data>
   <data name="DocumentWordsFormat" xml:space="preserve">
     <value>{0:N0} words</value>
