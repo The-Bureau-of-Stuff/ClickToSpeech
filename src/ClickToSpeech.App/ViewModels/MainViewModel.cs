@@ -321,7 +321,13 @@ public partial class MainViewModel : ObservableObject
         if (stopped)
         {
             // An undo can put the document back before its stopped read has finished; it is read
-            // again from the start.
+            // again from the start. Closing the window stops every read with its document still
+            // listed, and that one must stay stopped.
+            if (_isShutDown)
+            {
+                return;
+            }
+
             if (Documents.Contains(item))
             {
                 await ReadAsync(item);
