@@ -599,6 +599,15 @@ don't sandbox a `runFullTrust` app.
 6. **Pronunciation dictionary** — user-defined SSML `<phoneme>` overrides for names and jargon
    the synthesiser mangles. Small, and disproportionately appreciated by heavy users.
 7. **Resume an interrupted conversion.**
+8. **PDF text hidden under artwork.** Designed reports can keep a template's placeholder text
+   under a cover image: the Hays Salary Guide FY26/27 (2026-10-25) has "Page title first line",
+   "H2 Sub Header" and Latin filler painted beneath its cover photo, invisible in a viewer but
+   extracted by PdfPig and Poppler alike. Dropping it means knowing which images are drawn after
+   which text and whether they are opaque; a soft-masked or semi-transparent overlay judged
+   wrongly would delete real text, so it needs measuring against the M2 corpus. The same cover
+   shows two smaller faults: its visible title is dropped because it repeats as every page's
+   running header, and its tagline is merged into the hidden text. Until then the preview pane
+   is where the user sees it.
 
 ---
 
