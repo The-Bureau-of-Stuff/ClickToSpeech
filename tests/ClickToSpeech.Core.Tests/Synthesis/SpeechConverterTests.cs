@@ -89,12 +89,27 @@ public sealed class SpeechConverterTests : IDisposable
 
         MusicProperties tags = await ReadTagsAsync(outputPath);
         Assert.Equal("Café report", tags.Title);
-        Assert.Equal("Zira", tags.Artist);
         Assert.Equal(AudioTags.Album, tags.Album);
         Assert.Equal(3u, tags.TrackNumber);
         Assert.True(tags.Duration > TimeSpan.FromSeconds(2));
+        Assert.Equal(["Zira"], (string[]?)(await ReadPropertiesAsync(outputPath))["System.Music.Artist"]);
         Assert.Equal([outputPath], Directory.GetFiles(folder));
         Assert.Equal(tempFilesBefore, TempFiles());
+    }
+
+    // MusicProperties.TrackNumber = 0 writes a track "0", which players show; one file holding
+    // several documents has no track number at all.
+    [Theory]
+    [InlineData(AudioFormat.Mp3, ".mp3")]
+    [InlineData(AudioFormat.M4a, ".m4a")]
+    [InlineData(AudioFormat.Wav, ".wav")]
+    public async Task ConvertAsync_TrackNumberZero_WritesNoTrack(AudioFormat format, string extension)
+    {
+        string outputPath = Path.Combine(folder, $"out{extension}");
+
+        await ConvertAsync(outputPath, new FakeProvider(), new AudioEncoding(format), new AudioTags("Title", "Zira"));
+
+        Assert.False((await ReadPropertiesAsync(outputPath)).ContainsKey("System.Music.TrackNumber"));
     }
 
     [Theory]
@@ -136,6 +151,14 @@ public sealed class SpeechConverterTests : IDisposable
     {
         StorageFile file = await StorageFile.GetFileFromPathAsync(path);
         return await file.Properties.GetMusicPropertiesAsync();
+    }
+
+    // By key, because MusicProperties.Artist reads System.Music.AlbumArtist, not the artist players
+    // show. A property the file doesn't have is left out of the result.
+    private static async Task<IDictionary<string, object>> ReadPropertiesAsync(string path)
+    {
+        StorageFile file = await StorageFile.GetFileFromPathAsync(path);
+        return await file.Properties.RetrievePropertiesAsync(["System.Music.Artist", "System.Music.TrackNumber"]);
     }
 
     private static string[] TempFiles() =>

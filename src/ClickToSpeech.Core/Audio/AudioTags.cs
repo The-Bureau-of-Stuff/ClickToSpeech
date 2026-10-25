@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Windows.Storage;
-using Windows.Storage.FileProperties;
 
 namespace ClickToSpeech.Core.Audio;
 
@@ -20,14 +19,19 @@ public sealed record AudioTags(string Title, string Artist, uint TrackNumber = 0
             return;
         }
 
-        // Windows' own property handlers write ID3 for MP3 and the iTunes atoms for M4A.
+        // Windows' own property handlers write ID3 for MP3 and the iTunes atoms for M4A. By key,
+        // not through MusicProperties: its Artist writes only System.Music.AlbumArtist, leaving the
+        // artist players show empty, and its TrackNumber 0 writes a track "0" (both measured).
+        // A null value leaves the property out.
         StorageFile file = await StorageFile.GetFileFromPathAsync(path);
-        MusicProperties properties = await file.Properties.GetMusicPropertiesAsync();
-        properties.Title = Title;
-        properties.Artist = Artist;
-        properties.Album = Album;
-        properties.TrackNumber = TrackNumber;
-        await properties.SavePropertiesAsync();
+        await file.Properties.SavePropertiesAsync(new Dictionary<string, object?>
+        {
+            ["System.Title"] = Title,
+            ["System.Music.Artist"] = new[] { Artist },
+            ["System.Music.AlbumArtist"] = Artist,
+            ["System.Music.AlbumTitle"] = Album,
+            ["System.Music.TrackNumber"] = TrackNumber > 0 ? TrackNumber : null,
+        });
     }
 
     [DllImport("kernel32.dll", ExactSpelling = true)]

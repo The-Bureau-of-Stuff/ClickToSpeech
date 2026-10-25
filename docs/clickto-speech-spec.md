@@ -478,7 +478,9 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   that old.
 - **Tags:** title is the document's name (for several documents in one file, the file's name),
   artist the voice, album "ClickTo: Speech", and a track number for one file per document. MP3
-  and M4A go through Windows' property system. Windows refuses to write WAV properties and
+  and M4A go through Windows' property system, by property key: `MusicProperties.Artist` fills
+  only Album artist, leaving the artist players show empty, and its track 0 shows as "0"
+  (found on 0.7.0 in Media Player). Windows refuses to write WAV properties and
   ignores an ID3 chunk in a WAV (both measured), so WAV gets a RIFF `LIST/INFO` chunk, which
   Windows reads in the system's ANSI code page: a character outside it is written as "?".
 - **Enter saves** from anywhere except a button or combo box, which act on Enter themselves, and
