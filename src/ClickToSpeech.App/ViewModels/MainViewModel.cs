@@ -260,6 +260,7 @@ public partial class MainViewModel : ObservableObject
             }
             _suppressCollectionTracking = false;
             StopReading(added);
+            ShowADocumentIfNoneShown();
             RefreshListState();
         });
 
@@ -393,6 +394,18 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    // The text pane's bindings keep their last values when SelectedDocument is null, so removing the
+    // document shown would leave its text, or its "Recognising text" line, on screen. Called where
+    // documents are removed or put back, not from RefreshListState: a drag may move a document as a
+    // Remove then an Add, and the shown one must not change in between.
+    private void ShowADocumentIfNoneShown()
+    {
+        if (SelectedDocument is null || !Documents.Contains(SelectedDocument))
+        {
+            SelectedDocument = Documents.FirstOrDefault();
+        }
+    }
+
     private void StopReading(IEnumerable<DocumentItem> items)
     {
         foreach (DocumentItem item in items)
@@ -470,6 +483,7 @@ public partial class MainViewModel : ObservableObject
         }
         _suppressCollectionTracking = false;
         StopReading(removed.Select(x => x.Item));
+        ShowADocumentIfNoneShown();
         RefreshListState();
 
         _undoStack.Push(() =>
@@ -481,6 +495,7 @@ public partial class MainViewModel : ObservableObject
             }
             _suppressCollectionTracking = false;
             ReadAgainIfStopped(removed.Select(x => x.Item));
+            ShowADocumentIfNoneShown();
             RefreshListState();
         });
     }
@@ -592,14 +607,6 @@ public partial class MainViewModel : ObservableObject
     {
         ShowEmptyState = Documents.Count == 0;
         _changeVersion++;
-
-        // The text pane's bindings keep their last values when SelectedDocument is null, so removing
-        // the document shown would leave its text, or its "Recognising text" line, on screen. While
-        // there are documents, one is always shown; an undo that puts one back shows it.
-        if (SelectedDocument is null || !Documents.Contains(SelectedDocument))
-        {
-            SelectedDocument = Documents.FirstOrDefault();
-        }
 
         OnPropertyChanged(nameof(CanPreview));
         OnPropertyChanged(nameof(CanSave));

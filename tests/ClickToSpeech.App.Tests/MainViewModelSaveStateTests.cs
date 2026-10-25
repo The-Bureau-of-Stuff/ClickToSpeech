@@ -112,4 +112,24 @@ public class MainViewModelSaveStateTests
 
         Assert.Same(only, viewModel.SelectedDocument);
     }
+
+    // The list may drag a document as a Remove then an Add of the same document. Between the two it
+    // is briefly not listed; the text pane must not jump to another document meanwhile.
+    [Fact]
+    public void DragOfTheDocumentShown_AsRemoveThenAdd_KeepsItShown()
+    {
+        MainViewModel viewModel = CreateViewModelWithVoice();
+        var first = new DocumentItem("first.txt");
+        var second = new DocumentItem("second.txt");
+        first.ApplyText(SomeText);
+        second.ApplyText(SomeText);
+        viewModel.Documents.Add(first);
+        viewModel.Documents.Add(second);
+        viewModel.SelectedDocument = second;
+
+        viewModel.Documents.Remove(second);
+        viewModel.Documents.Insert(0, second);
+
+        Assert.Same(second, viewModel.SelectedDocument);
+    }
 }
