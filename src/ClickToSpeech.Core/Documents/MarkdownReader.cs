@@ -16,7 +16,7 @@ public static partial class MarkdownReader
     // emphasis/list markers not read aloud.
     public static IReadOnlyList<DocumentBlock> ParseMarkdown(string text)
     {
-        string normalised = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        string normalised = PlainTextReader.NormaliseLineEndings(text);
         string[] lines = normalised.Split('\n');
 
         List<DocumentBlock> blocks = [];
@@ -145,10 +145,11 @@ public static partial class MarkdownReader
                 }
             }
 
-            if (Heading().IsMatch(line))
+            Match headingMatch = Heading().Match(line);
+            if (headingMatch.Success)
             {
                 FinishParagraph(currentParagraph, blocks);
-                string headingText = Heading().Match(line).Groups[1].Value.Trim();
+                string headingText = headingMatch.Groups[1].Value.Trim();
                 if (!string.IsNullOrEmpty(headingText))
                 {
                     headingText = StripInlineMarkup(headingText);
@@ -231,12 +232,7 @@ public static partial class MarkdownReader
     private static string StripInlineMarkup(string text)
     {
         text = ListMarker().Replace(text, "");
-
-        // Apply repeatedly for nesting
-        while (Blockquote().IsMatch(text))
-        {
-            text = Blockquote().Replace(text, "", 1);
-        }
+        text = AllBlockquotes().Replace(text, "");
 
         // Protect inline code content from HTML stripping by extracting it temporarily
         List<string> codeBlocks = [];
@@ -296,6 +292,10 @@ public static partial class MarkdownReader
     // > blockquote markers (including nested > >)
     [GeneratedRegex(@"^>\s*")]
     private static partial Regex Blockquote();
+
+    // All leading > markers (strips nested blockquotes in one pass)
+    [GeneratedRegex(@"^(?:>\s*)+")]
+    private static partial Regex AllBlockquotes();
 
     // ![alt](url) or ![alt][ref] or ![alt][]
     [GeneratedRegex(@"!\[([^\]]*)\](?:\([^\)]+\)|\[[^\]]*\])")]

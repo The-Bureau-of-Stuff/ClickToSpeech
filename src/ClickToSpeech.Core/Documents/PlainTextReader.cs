@@ -38,7 +38,7 @@ public static partial class PlainTextReader
     // read the whole document as one breathless paragraph.
     public static IReadOnlyList<DocumentBlock> SplitParagraphs(string text)
     {
-        string normalised = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        string normalised = NormaliseLineEndings(text);
         string[] chunks = BlankLines().IsMatch(normalised)
             ? BlankLines().Split(normalised)
             : normalised.Split('\n');
@@ -49,6 +49,8 @@ public static partial class PlainTextReader
             .Select(chunk => new DocumentBlock(BlockKind.Paragraph, chunk))
             .ToList();
     }
+
+    internal static string NormaliseLineEndings(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n');
 
     internal static string CollapseWhitespace(string text) => Whitespace().Replace(text, " ").Trim();
 
