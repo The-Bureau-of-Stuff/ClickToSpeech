@@ -621,22 +621,22 @@ don't sandbox a `runFullTrust` app.
 
 ## 7. Acceptance criteria
 
-- [ ] Selecting supported documents shows **Convert to audio** in the Win11 main context menu
-- [ ] Both voice engines enumerate, merge without duplicates, and are tagged by engine
-- [ ] A user-installed third-party SAPI5 voice appears in the list without app changes
-- [ ] Voice preview plays within the §5 budget and reflects rate and pitch changes
-- [ ] Estimated duration is within 10% of the produced audio's actual length
-- [ ] Extracted text is shown before conversion for every supported format
-- [ ] PDF extraction de-hyphenates across line breaks
-- [ ] PDF extraction does not read running headers or page numbers aloud
-- [ ] Paragraph and heading breaks are audible as pauses, not run together
-- [ ] Concatenated output has no audible seam at segment joins
-- [ ] Multiple documents convert to one continuous file or one file each, as chosen
+- [x] Selecting supported documents shows **Convert to audio** in the Win11 main context menu (0.7.7: 4 supported files and a .jpg selected, the 4 loaded and the .jpg shown as skipped, 2026-10-27; shell extension unchanged since 2026-10-21)
+- [x] Both voice engines enumerate, merge without duplicates, and are tagged by engine (0.7.11 Core: OneCore 8 voices in 375 ms, SAPI5 3 in 51 ms, merged to 8 with no duplicate, each carrying its engine; every SAPI5 voice here has a OneCore twin, so no "Desktop" row shows, 2026-10-28)
+- [x] A user-installed third-party SAPI5 voice appears in the list without app changes (0.7.11: Gavin installed RHVoice 1.18.1, 64- and 32-bit, with voices Bdl, Slt and Clb, and they showed as "English (United States) · Desktop", Microsoft's voices still once each as "Windows", 2026-10-28. RHVoice registers no per-voice token, only a token enumerator, `Speech\Voices\TokenEnums\RHVoice`, a harder case than a static token. In the app, Bdl previewed, and saved a 3 000-word .docx that decoded whole, 24:08, 2026-10-28)
+- [x] Voice preview plays within the §5 budget and reflects rate and pitch changes (0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. Exception: RHVoice Bdl took 919 ms on its first preview, then 538-771 ms; 28.3 s at 0.9x, 14.6 s at 1.8x; tracked in PROGRESS.md)
+- [x] Estimated duration is within 10% of the produced audio's actual length (0.7.11 Core, the app's estimate method against Windows' reported length: 3 000-word .docx -0.7% Zira 1x MP3, -0.6% David Desktop 1x MP3, -1.1% Catherine 1.5x M4A, -1.3% Zira Desktop 0.7x WAV; 15 000-word PDF +0.7%; short .md +1.2%; RHVoice -2.8% Bdl 1x, -3.2% Slt 1.5x, 2026-10-28. In the app, Bdl at 0.9x: "about 23 min" against a 24:08 MP3)
+- [x] Extracted text is shown before conversion for every supported format (0.7.11 app: .md checked by Gavin; .txt, .docx and the 41-page PDF each showed their paragraphs and headings in the text pane, the PDF with no header or page number, 2026-10-28)
+- [x] PDF extraction de-hyphenates across line breaks (0.7.11 Core, generated 41-page PDF: all 326 hyphenated line breaks came back as whole words, no "x- y" left, no false compounds, 2026-10-28; real corpus at M2)
+- [x] PDF extraction does not read running headers or page numbers aloud (0.7.11 Core, same PDF: header on all 41 pages and "Page n" footers, 0 left in the text, word count exactly the body's 15 073, 2026-10-28)
+- [x] Paragraph and heading breaks are audible as pauses, not run together (0.7.11: Gavin listened to the test .md read by Zira and to two documents joined in one file, 2026-10-28)
+- [x] Concatenated output has no audible seam at segment joins (0.7.11: Gavin listened to the same files, including the join between two documents, 2026-10-28)
+- [x] Multiple documents convert to one continuous file or one file each, as chosen (0.7.11 app, a .md and a .txt saved next to the documents: One file gave `Speech_2026-10-28.mp3`, 2:07.7; One per document with numbered names gave `01 …` 1:34.9 and `02 …` 0:31.7, 2026-10-28)
 - [x] Output metadata (title, artist, album) is populated and shows correctly on a phone (0.7.2 MP3 on Android, 2026-10-25)
-- [ ] Conversion is cancellable within one segment and leaves no temp or partial files
-- [ ] Source documents are byte-identical after every operation
-- [ ] A document with no extractable text is reported clearly, not as a silent audio file
-- [ ] Package declares no network capability, and the code calls no networking API
+- [x] Conversion is cancellable within one segment and leaves no temp or partial files (0.7.11 app, 41-page PDF: Cancel at segment 3 of 248 cleared the progress row in 29-39 ms; saving next to the document, no file appeared; through the Save picker, its 0-byte file existed during conversion and was gone after; the package's TempState was empty after these cancels (checked by the hub), 2026-10-28)
+- [x] Source documents are byte-identical after every operation (0.7.11: .md, .txt, .docx, .pdf hashed before and after Core extraction, estimates, 7 conversions and 4 cancels, and the installed app's previews, 4 saves and 3 cancels, identical, 2026-10-28)
+- [x] A document with no extractable text is reported clearly, not as a silent audio file (0.7.11 app, whitespace-only .txt: row reads "Can't be read aloud", text pane "This document has no text to read aloud.", and both saves listed it as skipped and wrote no file for it, 2026-10-28)
+- [x] Package declares no network capability, and the code calls no networking API (0.7.11 manifest: `runFullTrust` only; no System.Net, sockets, WinHTTP/WinINet or Windows.Web in the source, Bureau.Common or shell extension; packages are PdfPig, OpenXml, System.Speech, MVVM Toolkit, WindowsAppSDK, WIL; URIs are handed to Windows only (ms-settings, Store page, mailto); Store rating dialog only when installed from the Store, 2026-10-28)
 - [ ] Passes Windows App Certification Kit
 
 ---
