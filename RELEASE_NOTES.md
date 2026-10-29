@@ -3,6 +3,12 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.18 — unreleased
+
+### Improvements
+
+- Clicking a paragraph in the text pane reads from it at once again. A double-click to select a word starts reading once, not twice.
+
 ## 0.7.17 — unreleased
 
 ### Improvements
