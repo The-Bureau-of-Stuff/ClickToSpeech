@@ -499,9 +499,19 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   1.5×. Against full renders of the 3 000-word test document it ran long by 1.3–1.7% (Zira, both
   engines, 1×) and 3.7–3.8% (David, both engines, 0.7× and 1.5×). Timings are cached per voice
   and rate for the session, and a rate change re-times after the slider rests for 250 ms.
-- **Preview synthesises the whole first paragraph, then plays it** from memory with
-  `MediaPlayer`, nothing streamed. Synthesis took 40–340 ms for a 400-character paragraph across
-  all seven voices; in the app, playback started 340–500 ms after the click.
+- **Preview starts on the first sentence** (changed in 0.7.12). Until 0.7.11 it synthesised the
+  whole first paragraph, then played it from memory; RHVoice Bdl's first preview then took 919 ms
+  to start. Now the first sentence is synthesised alone and plays at once, and the rest of the
+  paragraph is synthesised as one piece behind it and streamed to `MediaPlayer` through a
+  `MediaStreamSource` (`SpeechPreview`, `PcmQueue`). In the 0.7.12 dev build Bdl started in
+  158–465 ms (311 ms the first time) and Zira in 173–200 ms; installed, Bdl's first preview started
+  in 232 ms.
+- **The preview's one join is the voice's own pause between sentences** (0.7.13, Gavin's call).
+  0.7.12 left it to the two clips' padding, as conversion does for a split paragraph: about 0.85 s
+  for both Zira and Bdl, against their own sentence pauses of about 0.5 s and 0.13 s. The pause is
+  read from the rest of the paragraph (`JoinPauses.SentencePauseSamples`), or is 0.6 s when the
+  rest is one sentence, and the quiet at the join is cut to it. Measured on the app's audio in the
+  0.7.13 dev build: Zira 0.53 s, Bdl 0.13 s. Conversion's joins are unchanged.
 - **Rate runs 0.5× to 2×** in steps of 0.1. Keyboard: Delete, Ctrl+A and Ctrl+↑/↓ in the list
   (Ctrl+←/→ too, as in the siblings), Ctrl+Z anywhere.
 - **Launched manually with file paths:** without `--list`, the app's arguments are document
@@ -624,7 +634,7 @@ don't sandbox a `runFullTrust` app.
 - [x] Selecting supported documents shows **Convert to audio** in the Win11 main context menu (0.7.7: 4 supported files and a .jpg selected, the 4 loaded and the .jpg shown as skipped, 2026-10-27; shell extension unchanged since 2026-10-21)
 - [x] Both voice engines enumerate, merge without duplicates, and are tagged by engine (0.7.11 Core: OneCore 8 voices in 375 ms, SAPI5 3 in 51 ms, merged to 8 with no duplicate, each carrying its engine; every SAPI5 voice here has a OneCore twin, so no "Desktop" row shows, 2026-10-28)
 - [x] A user-installed third-party SAPI5 voice appears in the list without app changes (0.7.11: Gavin installed RHVoice 1.18.1, 64- and 32-bit, with voices Bdl, Slt and Clb, and they showed as "English (United States) · Desktop", Microsoft's voices still once each as "Windows", 2026-10-28. RHVoice registers no per-voice token, only a token enumerator, `Speech\Voices\TokenEnums\RHVoice`, a harder case than a static token. In the app, Bdl previewed, and saved a 3 000-word .docx that decoded whole, 24:08, 2026-10-28)
-- [x] Voice preview plays within the §5 budget and reflects rate and pitch changes (0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. Exception: RHVoice Bdl took 919 ms on its first preview, then 538-771 ms; 28.3 s at 0.9x, 14.6 s at 1.8x; tracked in PROGRESS.md)
+- [x] Voice preview plays within the §5 budget and reflects rate and pitch changes (0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. On 0.7.11 RHVoice Bdl's first preview took 919 ms; 0.7.12 plays from the first sentence, and installed it started in 232 ms, then 163-198 ms, Zira 169-207 ms, 1.8x 504 ms, with Stop and restart working, 2026-10-28)
 - [x] Estimated duration is within 10% of the produced audio's actual length (0.7.11 Core, the app's estimate method against Windows' reported length: 3 000-word .docx -0.7% Zira 1x MP3, -0.6% David Desktop 1x MP3, -1.1% Catherine 1.5x M4A, -1.3% Zira Desktop 0.7x WAV; 15 000-word PDF +0.7%; short .md +1.2%; RHVoice -2.8% Bdl 1x, -3.2% Slt 1.5x, 2026-10-28. In the app, Bdl at 0.9x: "about 23 min" against a 24:08 MP3)
 - [x] Extracted text is shown before conversion for every supported format (0.7.11 app: .md checked by Gavin; .txt, .docx and the 41-page PDF each showed their paragraphs and headings in the text pane, the PDF with no header or page number, 2026-10-28)
 - [x] PDF extraction de-hyphenates across line breaks (0.7.11 Core, generated 41-page PDF: all 326 hyphenated line breaks came back as whole words, no "x- y" left, no false compounds, 2026-10-28; real corpus at M2)

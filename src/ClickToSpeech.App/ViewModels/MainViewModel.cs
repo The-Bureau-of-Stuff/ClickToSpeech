@@ -10,6 +10,7 @@ using ClickToSpeech.Core.Voices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
 using Windows.Media.Core;
+using Windows.Media.MediaProperties;
 using Windows.Media.Playback;
 
 namespace ClickToSpeech.App.ViewModels;
@@ -924,9 +925,9 @@ public partial class MainViewModel : ObservableObject
             ?? source?.Segments.FirstOrDefault();
     }
 
-    // Preview must start within 800 ms (spec §5). The whole paragraph is synthesised before it
-    // plays, which measured 40-340 ms for a 400-character paragraph across all seven voices, so
-    // nothing is streamed.
+    // Preview must start within 800 ms (spec §5). It plays as soon as the first sentence is
+    // synthesised, and the rest of the paragraph streams in behind it (SpeechPreview): synthesising
+    // the whole paragraph first took 919 ms for RHVoice Bdl on 0.7.11.
     public async Task TogglePreviewAsync()
     {
         if (IsPreviewing)
@@ -946,19 +947,18 @@ public partial class MainViewModel : ObservableObject
         _previewCancellation = cancellation;
         try
         {
-            double rate = segment.Kind == BlockKind.Heading ? Rate * SpeechConverter.HeadingRate : Rate;
-            MonoPcm clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
-                voice, Ssml.ForText(segment.Text, voice.Language, Pitch), rate, cancellation.Token);
+            SpeechPreview preview = await SpeechPreview.StartAsync(
+                _engines.ProviderFor(voice), voice, segment, new VoiceSettings(Rate, Pitch), cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
 
             _previewPlayer ??= CreatePreviewPlayer();
-            _previewPlayer.Source = MediaSource.CreateFromStream(
-                new MemoryStream(clip.ToWav()).AsRandomAccessStream(), "audio/wav");
+            _previewPlayer.Source = MediaSource.CreateFromMediaStreamSource(PreviewStream(preview, cancellation.Token));
             _previewPlayer.Play();
+            await preview.Rest;
         }
         catch (OperationCanceledException)
         {
-            // Stopped before it started playing; StopPreview has already reset the button.
+            // Stopped; StopPreview has already reset the button.
         }
         catch (Exception) when (_isShutDown)
         {
@@ -970,8 +970,57 @@ public partial class MainViewModel : ObservableObject
             // session; the user can pick another voice.
             AppLog.LogError("TogglePreviewAsync", ex);
             ErrorMessage = string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name);
-            IsPreviewing = false;
+
+            // The rest of the paragraph can fail while the first sentence plays; a newer preview
+            // started since then is left alone.
+            if (_previewCancellation == cancellation)
+            {
+                StopPreview();
+            }
         }
+    }
+
+    // Hands the preview's samples to the player as they arrive, a tenth of a second at a time. If
+    // the player catches up with synthesis, the request waits for more instead of ending the stream.
+    private static MediaStreamSource PreviewStream(SpeechPreview preview, CancellationToken cancellationToken)
+    {
+        var format = AudioEncodingProperties.CreatePcm((uint)preview.SampleRate, 1, 16);
+        var source = new MediaStreamSource(new AudioStreamDescriptor(format))
+        {
+            CanSeek = false,
+            BufferTime = TimeSpan.Zero,
+        };
+        var buffer = new short[preview.SampleRate / 10];
+        TimeSpan position = TimeSpan.Zero;
+        source.SampleRequested += async (_, args) =>
+        {
+            MediaStreamSourceSampleRequestDeferral deferral = args.Request.GetDeferral();
+            try
+            {
+                int count = await preview.Samples.ReadAsync(buffer, cancellationToken);
+                if (count > 0)
+                {
+                    var bytes = new byte[count * sizeof(short)];
+                    Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
+                    TimeSpan duration = TimeSpan.FromSeconds(count / (double)preview.SampleRate);
+                    MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(bytes.AsBuffer(), position);
+                    sample.Duration = duration;
+                    args.Request.Sample = sample;
+                    position += duration;
+                }
+
+                // With no sample the stream ends, and the player raises MediaEnded.
+            }
+            catch (OperationCanceledException)
+            {
+                // Stopped: end the stream.
+            }
+            finally
+            {
+                deferral.Complete();
+            }
+        };
+        return source;
     }
 
     public void StopPreview()

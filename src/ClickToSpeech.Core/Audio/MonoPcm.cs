@@ -22,14 +22,4 @@ public sealed record MonoPcm(int SampleRate, short[] Samples)
 
     public static MonoPcm FromRawBytes(int sampleRate, ReadOnlySpan<byte> pcm) =>
         new(sampleRate, MemoryMarshal.Cast<byte, short>(pcm[..(pcm.Length & ~1)]).ToArray());
-
-    // For playing a clip straight from memory, as the voice preview does.
-    public byte[] ToWav()
-    {
-        ReadOnlySpan<byte> pcm = MemoryMarshal.AsBytes(Samples.AsSpan());
-        using var wav = new MemoryStream();
-        WavPcm.WriteHeader(wav, SampleRate, channels: 1, pcm.Length);
-        wav.Write(pcm);
-        return wav.ToArray();
-    }
 }
