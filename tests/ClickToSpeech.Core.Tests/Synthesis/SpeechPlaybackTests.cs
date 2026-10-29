@@ -113,6 +113,55 @@ public sealed class SpeechPlaybackTests
         }
     }
 
+    // Calls: 0 and 1 the long paragraph's first piece (its first sentence, then the rest), 2 its second
+    // piece, 3 the next paragraph. Each clip's first word starts WordSample in, so it must be found
+    // exactly that far past the clip's first sample whatever silence the join put before it, and the
+    // second piece's words must point into the whole paragraph, not into the piece.
+    [Fact]
+    public async Task WordAt_FollowsEachClipThroughItsJoinAndIntoTheWholeParagraph()
+    {
+        IReadOnlyList<SpeechSegment> pieces = Segmenter.Split([new DocumentBlock(BlockKind.Paragraph, LongParagraph)]);
+        Assert.Equal(2, pieces.Count);
+        const string next = "Sentence number 99 ends it.";
+        var provider = new FakeProvider { ReportsWords = true };
+        SpeechPlayback playback = Start(provider, [Doc(LongParagraph, next)]);
+
+        (PlaybackStream stream, short[] samples) = await ReadOnlyStreamAsync(playback);
+
+        Assert.Equal(4, provider.Calls.Count);
+        int restStart = LongParagraph.IndexOf("Sentence number 2 ", StringComparison.Ordinal);
+        int secondPieceStart = LongParagraph.IndexOf(pieces[1].Text, StringComparison.Ordinal);
+        Assert.True(secondPieceStart > 0);
+        var paragraph = new PlaybackParagraph(0, 0);
+        int secondPiece = Array.IndexOf(samples, FakeProvider.LevelOf(2));
+        Assert.Equal(
+            new PlaybackWord(paragraph, restStart + 9, 6), stream.WordAt(secondPiece + FakeProvider.WordSample - 1));
+        Assert.Equal(
+            new PlaybackWord(paragraph, secondPieceStart, 8), stream.WordAt(secondPiece + FakeProvider.WordSample));
+        Assert.Equal(
+            new PlaybackWord(paragraph, secondPieceStart + 9, 6),
+            stream.WordAt(secondPiece + FakeProvider.SecondWordSample));
+
+        // In the pause before the next paragraph and up to its first word, nothing is lit in it.
+        int nextClip = Array.IndexOf(samples, FakeProvider.LevelOf(3));
+        Assert.Equal(new PlaybackParagraph(0, 1), stream.ParagraphAt(nextClip - 1));
+        Assert.Null(stream.WordAt(nextClip - 1));
+        Assert.Null(stream.WordAt(nextClip + FakeProvider.WordSample - 1));
+        Assert.Equal(new PlaybackWord(new(0, 1), 0, 8), stream.WordAt(nextClip + FakeProvider.WordSample));
+    }
+
+    [Fact]
+    public async Task WordAt_AVoiceThatReportsNoWords_GivesNoneAndTheParagraphStill()
+    {
+        var provider = new FakeProvider();
+        SpeechPlayback playback = Start(provider, [Doc("One.", "Two.")]);
+
+        (PlaybackStream stream, short[] samples) = await ReadOnlyStreamAsync(playback);
+
+        Assert.All(Enumerable.Range(0, samples.Length), position => Assert.Null(stream.WordAt(position)));
+        Assert.Equal(new PlaybackParagraph(0, 1), stream.ParagraphAt(samples.Length - 1));
+    }
+
     // Listening must sound like the saved file: JoinPauses' pauses and the heading rate.
     [Fact]
     public async Task Joins_AreTheSavedFilesPausesAndHeadingsReadSlower()
@@ -313,6 +362,8 @@ public sealed class SpeechPlaybackTests
     private sealed class FakeProvider : IVoiceProvider
     {
         public const int ClipLength = 1000;
+        public const int WordSample = 100;
+        public const int SecondWordSample = 500;
 
         private readonly object callsLock = new();
         private readonly List<Call> calls = [];
@@ -320,6 +371,10 @@ public sealed class SpeechPlaybackTests
         public sealed record Call(Voice Voice, string Ssml, double Rate);
 
         public Func<int, string, CancellationToken, Task>? BeforeReturning { get; init; }
+
+        // Every clip then reports two words: its text's first 8 characters at WordSample and the 6
+        // after the space at SecondWordSample, which is "Sentence" and "number" in the texts that use it.
+        public bool ReportsWords { get; init; }
 
         public IReadOnlyList<Call> Calls
         {
@@ -338,7 +393,7 @@ public sealed class SpeechPlaybackTests
 
         public IReadOnlyList<Voice> ListVoices() => [OneCoreVoice, SapiVoice];
 
-        public async Task<MonoPcm> SynthesizeSsmlAsync(
+        public async Task<SpokenClip> SynthesizeSsmlAsync(
             Voice voice, string ssml, double speakingRate, CancellationToken cancellationToken)
         {
             int index;
@@ -354,7 +409,9 @@ public sealed class SpeechPlaybackTests
             }
 
             int sampleRate = voice.Engine == VoiceEngine.OneCore ? 16000 : 22050;
-            return new MonoPcm(sampleRate, Enumerable.Repeat(LevelOf(index), ClipLength).ToArray());
+            WordTiming[] words = ReportsWords ? [new(WordSample, 0, 8), new(SecondWordSample, 9, 6)] : [];
+            short[] samples = Enumerable.Repeat(LevelOf(index), ClipLength).ToArray();
+            return new SpokenClip(new MonoPcm(sampleRate, samples), words);
         }
     }
 }

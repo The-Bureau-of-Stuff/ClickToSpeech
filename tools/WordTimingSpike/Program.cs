@@ -35,6 +35,10 @@ if (probe)
         "A naïve résumé, then more words.",
         "Café owners liked it; the U.S. team (e.g. 'the A-list') scored 7-3 at 10:45 p.m. Then it ended.",
         $"Owners liked it. Then {emoji} came. Then it ended.",
+        $"Owners {emoji} liked it. Tom said 'the A-list' & 'the B-list' won. Then it ended.",
+        $"Owners {emoji} liked it. Tom said the A-list won. Then it ended.",
+        $"Tom & Jerry {emoji} ran. Then they hid.",
+        $"Tom & Jerry ran. Then {emoji} they hid. And it ended.",
     ];
 }
 
@@ -109,6 +113,15 @@ if (args.Contains("--sapi-formats"))
         }
     }
 
+    return;
+}
+
+// "--pipeline" checks the app's own providers (the "Word timings through the pipeline" task): their
+// words, mapped back to the text, against this spike's mapping of the raw cues on Zira and Bdl; and
+// that the audio is unchanged by OneCore's word metadata and SAPI's end mark, on every voice.
+if (args.Contains("--pipeline"))
+{
+    CheckPipeline(paragraphs, sapi);
     return;
 }
 
@@ -278,6 +291,102 @@ void Report(int index, string text, string ssml, double rate, VoicePitch pitch, 
             $"pos={cue.Position,4} len={cue.Length,3} text=[{cue.Text}] ssml=[{SliceRaw(ssml, cue)}] " +
             $"plain=[{SliceViaSsml(cue, ssml, text, ssmlToPlain)}]");
     }
+}
+
+static void CheckPipeline(string[] paragraphs, Sapi.SpeechSynthesizer sapi)
+{
+    using var oneCoreProvider = new OneCoreVoiceProvider();
+    using var sapiProvider = new SapiVoiceProvider();
+    var plainOneCore = new OneCore.SpeechSynthesizer();
+    var withCues = new OneCore.SpeechSynthesizer();
+    withCues.Options.IncludeWordBoundaryMetadata = true;
+
+    Console.WriteLine("== Audio unchanged: provider clip against the same SSML without metadata or end mark ==");
+    foreach (Voice voice in oneCoreProvider.ListVoices())
+    {
+        OneCore.VoiceInformation info = OneCore.SpeechSynthesizer.AllVoices.First(candidate => candidate.Id == voice.Id);
+        string ssml = Ssml.ForText(paragraphs[0], voice.Language, VoicePitch.High);
+        short[] provided = oneCoreProvider.SynthesizeSsmlAsync(voice, ssml, 1.0, CancellationToken.None).Result.Audio.Samples;
+        CompareAudio(voice, provided, SpeakOneCore(plainOneCore, info, ssml, 1.0).Pcm.Samples);
+    }
+
+    foreach (Voice voice in sapiProvider.ListVoices())
+    {
+        foreach (double rate in new[] { 1.0, 1.8 })
+        {
+            string ssml = Ssml.ForText(paragraphs[0], voice.Language, VoicePitch.High);
+            short[] provided = sapiProvider.SynthesizeSsmlAsync(voice, ssml, rate, CancellationToken.None).Result.Audio.Samples;
+            CompareAudio(voice, provided, SpeakSapi(sapi, voice.Id, ssml, rate).Pcm.Samples);
+        }
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("== Words through the providers ==");
+    var checks = new List<(IVoiceProvider Provider, Voice Voice, Func<string, double, Clip> Raw)>();
+    foreach (Voice voice in oneCoreProvider.ListVoices().Where(voice => voice.Name.Contains("Zira")))
+    {
+        OneCore.VoiceInformation info = OneCore.SpeechSynthesizer.AllVoices.First(candidate => candidate.Id == voice.Id);
+        checks.Add((oneCoreProvider, voice, (ssml, rate) => SpeakOneCore(withCues, info, ssml, rate)));
+    }
+
+    foreach (Voice voice in sapiProvider.ListVoices().Where(voice => voice.Name is "Bdl" or "Microsoft Zira Desktop"))
+    {
+        checks.Add((sapiProvider, voice, (ssml, rate) => SpeakSapi(sapi, voice.Id, ssml, rate)));
+    }
+
+    foreach ((IVoiceProvider provider, Voice voice, Func<string, double, Clip> raw) in checks)
+    {
+        foreach (VoicePitch pitch in new[] { VoicePitch.Medium, VoicePitch.High })
+        {
+            foreach (double rate in new[] { 1.0, 1.8 })
+            {
+                for (int index = 0; index < paragraphs.Length; index++)
+                {
+                    string text = paragraphs[index];
+                    string ssml = Ssml.ForText(text, voice.Language, pitch);
+                    SpokenClip clip = provider.SynthesizeSsmlAsync(voice, ssml, rate, CancellationToken.None).Result;
+                    IReadOnlyList<WordTiming> words = Ssml.WordsInText(clip.Words, text);
+
+                    // The spike's own mapping of the raw cues, written before the providers' and kept apart.
+                    Clip rawClip = raw(ssml, rate);
+                    int[] ssmlToPlain = MapSsmlToPlain(ssml, text);
+                    List<int> expectedStarts = rawClip.Cues.Where(cue => cue.Kind == "word")
+                        .Select(cue => rawClip.IsSapi ? SapiPlainStart(cue.Position, ssml, ssmlToPlain) : ssmlToPlain.ElementAtOrDefault(cue.Position))
+                        .Where(start => start >= 0)
+                        .Distinct()
+                        .ToList();
+                    List<int> starts = words.Select(word => word.TextStart).ToList();
+                    int agree = starts.Intersect(expectedStarts).Count();
+                    bool onSpace = words.Any(word => char.IsWhiteSpace(text[word.TextStart]));
+                    double clipSeconds = clip.Audio.Samples.Length / (double)clip.Audio.SampleRate;
+                    (_, double speechEnd) = SpeechSpan(clip.Audio);
+                    double lastWord = words.Count == 0 ? 0 : words[^1].Sample / (double)clip.Audio.SampleRate;
+                    bool timesRise = words.Zip(words.Skip(1)).All(pair => pair.Second.Sample >= pair.First.Sample);
+                    Console.WriteLine(
+                        $"{voice.Engine} {voice.Name} p{index + 1} rate {rate} pitch {pitch}: {words.Count} words, " +
+                        $"starts agreeing with the spike's mapping {agree}/{expectedStarts.Count} (provider has {starts.Count}), " +
+                        $"any on a space {onSpace}, times rise {timesRise}; last word {lastWord:0.000}s, " +
+                        $"speech ends {speechEnd:0.000}s of {clipSeconds:0.000}s");
+                    if (index < 2 && rate == 1.0 && pitch == VoicePitch.High)
+                    {
+                        Console.WriteLine("    " + string.Join(" | ", words.Select(word =>
+                            $"{word.Sample / (double)clip.Audio.SampleRate:0.00}s [{text.Substring(word.TextStart, word.TextLength)}]")));
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void CompareAudio(Voice voice, short[] provided, short[] plain)
+{
+    int firstDifference = Enumerable.Range(0, Math.Min(provided.Length, plain.Length))
+        .FirstOrDefault(index => provided[index] != plain[index], -1);
+    bool sameWithoutTrailingZeros = JoinPauses.WithoutTrailingZeros(provided).SequenceEqual(JoinPauses.WithoutTrailingZeros(plain));
+    Console.WriteLine(
+        $"  {voice.Engine} {voice.Name}: identical {provided.AsSpan().SequenceEqual(plain)}; " +
+        $"identical once exact-zero padding is dropped (what saving keeps) {sameWithoutTrailingZeros}; " +
+        $"lengths {provided.Length} and {plain.Length}; first differing sample {firstDifference}");
 }
 
 static int SapiPlainStart(int position, string ssml, int[] ssmlToPlain)

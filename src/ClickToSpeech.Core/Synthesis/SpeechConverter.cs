@@ -58,12 +58,12 @@ public static class SpeechConverter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     SpeechSegment segment = output.Segments[index];
-                    MonoPcm clip = await provider.SynthesizeSsmlAsync(
+                    SpokenClip clip = await provider.SynthesizeSsmlAsync(
                         voice,
                         Ssml.ForText(segment.Text, voice.Language, settings.Pitch),
                         RateFor(segment, settings),
                         cancellationToken);
-                    timings.Add(joiner.Append(segment, clip));
+                    timings.Add(joiner.Append(segment, clip.Audio));
                     progress?.Report(new ConversionProgress(index + 1, output.Segments.Count, joiner.Duration));
                 }
 

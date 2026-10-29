@@ -63,6 +63,32 @@ public sealed class SpeechPreviewTests
         Assert.Equal(SampleRate, preview.SampleRate);
     }
 
+    // The same join as above: the first sentence's 0.75 s tail and the rest's 0.25 s lead-in are cut to
+    // 0.3 s, so the rest's audio moves by 8,000 + 4,800 - 4,000 samples. A word timed in the 1,600
+    // samples of lead-in trimmed away starts where the rest's kept audio does, at 8,000 + 2,400 * 2.
+    [Fact]
+    public async Task StartAsync_TrimmedJoin_ShiftsTheRestsWordsByExactlyWhatTheJoinChanged()
+    {
+        short[] firstClip = [.. Level(1000, 8000), .. Level(100, 12000)];
+        short[] restClip = [.. Level(200, 4000), .. Level(2000, 4000), .. new short[4800], .. Level(2000, 4000)];
+        var provider = new FakeProvider(
+            firstClip,
+            restClip,
+            firstWords: [new WordTiming(0, 4, 5)],
+            restWords: [new WordTiming(1000, 0, 3), new WordTiming(4000, 22, 3)]);
+        SpeechPreview preview = await StartAsync(provider);
+        Assert.Equal([new WordTiming(0, 4, 5)], preview.Words);
+
+        provider.ReleaseRest();
+        await preview.Rest.WaitAsync(Timeout);
+
+        // The rest's SSML text runs its sentences together, so "And" at 22 there is 23 in its own text.
+        int theSecond = Paragraph.Text.IndexOf("The second", StringComparison.Ordinal);
+        int and = Paragraph.Text.IndexOf("And", StringComparison.Ordinal);
+        WordTiming[] expected = [new(0, 4, 5), new(10400, theSecond, 3), new(12800, and, 3)];
+        Assert.Equal(expected, preview.Words);
+    }
+
     // The rest starts with no quiet, so the first clip's tail carries the whole 0.3 s pause rather
     // than only its half, and no silence is added.
     [Fact]
@@ -227,7 +253,11 @@ public sealed class SpeechPreviewTests
     // default each clip is a constant level well above the quiet threshold, with no quiet at its
     // ends and no pause inside.
     private sealed class FakeProvider(
-        short[]? firstClip = null, short[]? restClip = null, int restSampleRate = SampleRate) : IVoiceProvider
+        short[]? firstClip = null,
+        short[]? restClip = null,
+        int restSampleRate = SampleRate,
+        IReadOnlyList<WordTiming>? firstWords = null,
+        IReadOnlyList<WordTiming>? restWords = null) : IVoiceProvider
     {
         public const int ClipLength = 8000;
         public const short FirstLevel = 1000;
@@ -245,17 +275,17 @@ public sealed class SpeechPreviewTests
 
         public IReadOnlyList<Voice> ListVoices() => [FakeVoice];
 
-        public async Task<MonoPcm> SynthesizeSsmlAsync(
+        public async Task<SpokenClip> SynthesizeSsmlAsync(
             Voice voice, string ssml, double speakingRate, CancellationToken cancellationToken)
         {
             Calls.Add((ssml, speakingRate));
             if (Calls.Count == 1)
             {
-                return new MonoPcm(SampleRate, firstSamples);
+                return new SpokenClip(new MonoPcm(SampleRate, firstSamples), firstWords ?? []);
             }
 
             await rest.Task.WaitAsync(cancellationToken);
-            return new MonoPcm(restSampleRate, restSamples);
+            return new SpokenClip(new MonoPcm(restSampleRate, restSamples), restWords ?? []);
         }
     }
 }

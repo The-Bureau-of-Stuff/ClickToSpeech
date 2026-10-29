@@ -24,6 +24,46 @@ public static class Ssml
             $"xml:lang='{SecurityElement.Escape(language)}'>{body}</speak>";
     }
 
+    // Takes words positioned in the text of ForText(text)'s SSML (SsmlText) back to text itself, which
+    // still has the whitespace between sentences that ForText leaves out. A word reported several
+    // times from one start (OneCore and Microsoft's SAPI voices give a number one cue per word spoken)
+    // is kept once, at its first time, so a highlight doesn't light it again.
+    public static IReadOnlyList<WordTiming> WordsInText(IReadOnlyList<WordTiming> words, string text)
+    {
+        string spoken = string.Concat(Segmenter.SplitSentences(text));
+        var textIndexes = new int[spoken.Length];
+        int at = 0;
+        for (int index = 0; index < spoken.Length; index++)
+        {
+            while (text[at] != spoken[index])
+            {
+                at++;
+            }
+
+            textIndexes[index] = at++;
+        }
+
+        var mapped = new List<WordTiming>(words.Count);
+        foreach (WordTiming word in words)
+        {
+            if (word.TextStart < 0 || word.TextStart >= spoken.Length || word.TextLength <= 0)
+            {
+                continue;
+            }
+
+            int start = textIndexes[word.TextStart];
+            int end = textIndexes[Math.Min(word.TextStart + word.TextLength, spoken.Length) - 1] + 1;
+            if (mapped.Count > 0 && mapped[^1].TextStart == start)
+            {
+                continue;
+            }
+
+            mapped.Add(word with { TextStart = start, TextLength = end - start });
+        }
+
+        return mapped;
+    }
+
     private static string PitchKeyword(VoicePitch pitch) =>
         pitch switch
         {

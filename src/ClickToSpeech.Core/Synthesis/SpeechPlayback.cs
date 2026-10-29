@@ -9,6 +9,9 @@ namespace ClickToSpeech.Core.Synthesis;
 // Document indexes the list as passed to SpeechPlayback.Start and extended by AddDocument.
 public readonly record struct PlaybackParagraph(int Document, int Block);
 
+// The word being read: its paragraph, and the characters it covers in that block's text.
+public readonly record struct PlaybackWord(PlaybackParagraph Paragraph, int Start, int Length);
+
 // Read aloud: plays the documents in list order from a given paragraph, synthesising a few segments
 // ahead of the player and never the whole document, so memory stays flat on a long PDF and a change of
 // voice is heard soon. The first paragraph starts on its first sentence alone (SpeechPreview), which is
@@ -300,11 +303,14 @@ public sealed class SpeechPlayback
                 continue;
             }
 
-            // A later piece of a split paragraph keeps that paragraph's voice.
+            // A later piece of a split paragraph keeps that paragraph's voice. Segmenter joins a piece's
+            // sentences with one space, the only whitespace DocumentBlock's text has, so the pieces before
+            // it and the space after each say where it starts in the paragraph.
             QueuedSegment? sameParagraph = piece > 0 ? previous : null;
             inFlight = new QueuedSegment(
                 paragraph,
                 piece,
+                segments.Take(piece).Sum(before => before.Text.Length + 1),
                 segments[piece],
                 sameParagraph?.Voice ?? voice,
                 sameParagraph?.Settings ?? settings,
@@ -322,14 +328,19 @@ public sealed class SpeechPlayback
             return;
         }
 
-        MonoPcm clip = await providerFor(item.Voice).SynthesizeSsmlAsync(
+        SpokenClip spoken = await providerFor(item.Voice).SynthesizeSsmlAsync(
             item.Voice,
             Ssml.ForText(item.Segment.Text, item.Voice.Language, item.Settings.Pitch),
             SpeechConverter.RateFor(item.Segment, item.Settings),
             item.Cancellation.Token);
+        MonoPcm clip = spoken.Audio;
         short[] audio = JoinPauses.WithoutTrailingZeros(clip.Samples).ToArray();
+        int silence = item.JoinsTo.SilenceBefore(item.Segment, clip.Samples, clip.SampleRate);
         item.SampleRate = clip.SampleRate;
-        item.Samples.Append(new short[item.JoinsTo.SilenceBefore(item.Segment, clip.Samples, clip.SampleRate)]);
+        item.Words.Value = Ssml.WordsInText(spoken.Words, item.Segment.Text)
+            .Select(word => word.Shifted(silence, item.TextStart))
+            .ToList();
+        item.Samples.Append(new short[silence]);
         item.Samples.Append(audio);
         item.Samples.Complete();
         item.End = SegmentEnd.Of(item.Segment, audio, clip.SampleRate);
@@ -354,12 +365,16 @@ public sealed class SpeechPlayback
                 Signal();
             }
 
-            // Every sample is kept as well as passed on, for the join after this paragraph.
+            // Every sample is kept as well as passed on, for the join after this paragraph. The preview
+            // has a sample's words before the sample, so taking them first keeps the player's lookups
+            // complete. Playback starts at a paragraph's first piece, so their characters need no shift.
             var audio = new List<short>();
             var buffer = new short[preview.SampleRate];
             int count;
+            item.Words.Value = preview.Words;
             while ((count = await preview.Samples.ReadAsync(buffer, item.Cancellation.Token)) > 0)
             {
+                item.Words.Value = preview.Words;
                 short[] piece = buffer[..count];
                 audio.AddRange(piece);
                 item.Samples.Append(piece);
@@ -413,6 +428,7 @@ public sealed class SpeechPlayback
 internal sealed class QueuedSegment(
     PlaybackParagraph paragraph,
     int piece,
+    int textStart,
     SpeechSegment segment,
     Voice voice,
     VoiceSettings settings,
@@ -423,6 +439,9 @@ internal sealed class QueuedSegment(
 
     // Which piece of a paragraph split for length (Segmenter); 0 for most.
     public int Piece { get; } = piece;
+
+    // Where Segment's text starts in the paragraph's.
+    public int TextStart { get; } = textStart;
 
     public SpeechSegment Segment { get; } = segment;
 
@@ -443,15 +462,31 @@ internal sealed class QueuedSegment(
     // Set before Samples completes.
     public SegmentEnd? End { get; set; }
 
+    public SegmentWords Words { get; } = new();
+
     // Set under SpeechPlayback's lock.
     public bool IsDropped { get; set; }
 }
 
-// The samples for one player, at one sample rate, and which paragraph is at each of them.
+// One segment's words, positioned in its samples and in the paragraph's text. Apart from the segment
+// so a stream can keep them for lookups without keeping every clip it has played. Set by synthesis
+// before the samples they time are queued, and read by the player's thread.
+internal sealed class SegmentWords
+{
+    private IReadOnlyList<WordTiming> words = [];
+
+    public IReadOnlyList<WordTiming> Value
+    {
+        get => Volatile.Read(ref words);
+        set => Volatile.Write(ref words, value);
+    }
+}
+
+// The samples for one player, at one sample rate, and which paragraph and word are at each of them.
 public sealed class PlaybackStream
 {
     private readonly SpeechPlayback playback;
-    private readonly List<(long Start, PlaybackParagraph Paragraph)> paragraphStarts = [];
+    private readonly List<(long Start, PlaybackParagraph Paragraph, SegmentWords Words)> segmentStarts = [];
     private QueuedSegment current;
     private long position;
 
@@ -460,7 +495,7 @@ public sealed class PlaybackStream
         this.playback = playback;
         current = first;
         SampleRate = first.SampleRate;
-        paragraphStarts.Add((0, first.Paragraph));
+        segmentStarts.Add((0, first.Paragraph, first.Words));
     }
 
     public int SampleRate { get; }
@@ -485,12 +520,9 @@ public sealed class PlaybackStream
             }
 
             current = next;
-            if (next.Paragraph != paragraphStarts[^1].Paragraph)
+            lock (segmentStarts)
             {
-                lock (paragraphStarts)
-                {
-                    paragraphStarts.Add((position, next.Paragraph));
-                }
+                segmentStarts.Add((position, next.Paragraph, next.Words));
             }
         }
 
@@ -501,10 +533,39 @@ public sealed class PlaybackStream
     // a paragraph counts as part of it, so the highlight moves on as the previous paragraph's quiet ends.
     public PlaybackParagraph ParagraphAt(long samplePosition)
     {
-        lock (paragraphStarts)
+        lock (segmentStarts)
         {
-            int index = paragraphStarts.FindLastIndex(start => start.Start <= samplePosition);
-            return paragraphStarts[Math.Max(index, 0)].Paragraph;
+            return segmentStarts[SegmentIndexAt(samplePosition)].Paragraph;
         }
     }
+
+    // The word being read at samplePosition: the last to start by then in ParagraphAt's paragraph, so
+    // it stays lit through the pause after it and across the join inside a split paragraph. Null in
+    // the pause before a paragraph's first word, and throughout for a voice that reports no words.
+    public PlaybackWord? WordAt(long samplePosition)
+    {
+        lock (segmentStarts)
+        {
+            int index = SegmentIndexAt(samplePosition);
+            PlaybackParagraph paragraph = segmentStarts[index].Paragraph;
+            for (; index >= 0 && segmentStarts[index].Paragraph == paragraph; index--)
+            {
+                (long start, _, SegmentWords segmentWords) = segmentStarts[index];
+                IReadOnlyList<WordTiming> words = segmentWords.Value;
+                for (int word = words.Count - 1; word >= 0; word--)
+                {
+                    if (start + words[word].Sample <= samplePosition)
+                    {
+                        return new PlaybackWord(paragraph, words[word].TextStart, words[word].TextLength);
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
+    // Under the lock.
+    private int SegmentIndexAt(long samplePosition) =>
+        Math.Max(segmentStarts.FindLastIndex(start => start.Start <= samplePosition), 0);
 }

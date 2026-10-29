@@ -753,9 +753,9 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<VoiceTiming> MeasureAsync(Voice voice, double rate, string sample)
     {
-        MonoPcm clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
+        SpokenClip clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
             voice, Ssml.ForText(sample, voice.Language), rate, CancellationToken.None);
-        return VoiceTiming.Measure(clip, sample.Length);
+        return VoiceTiming.Measure(clip.Audio, sample.Length);
     }
 
     private void ApplyEstimates(VoiceTiming? timing)

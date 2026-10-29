@@ -10,6 +10,7 @@ pass never run it. Run it from the repo root with `dotnet run --project tools/Wo
   Bdl, every cue printed.
 - `--sapi-formats`: SAPI's AudioPosition against the output sample rate, and the end-mark correction.
 - `--sapi-context`: whether SpeakProgress needs a context to arrive (it doesn't).
+- `--pipeline`: the app's own providers, after "Word timings through the pipeline" (section 5).
 
 The SSML is the app's own `Ssml.ForText`. The test paragraphs:
 
@@ -150,3 +151,26 @@ and the corrected last word falls just before the end of the sound. 1.8x maps to
   phoneme and viseme events (Hazel only visemes); RHVoice raises neither.
 - **Long input is fine**: positions stay exact 2,351 characters in on both engines, so the 1,500
   limit isn't needed for timings. The app's split stays for its own reasons.
+
+## 5. Through the pipeline (2026-10-29, `--pipeline`)
+
+Run after "Word timings through the pipeline" landed, on the same machine, to memory only.
+
+- **Words**: on OneCore Zira, SAPI Zira Desktop and Bdl, at 1x and 1.8x, pitch Medium and High, the
+  providers' word starts (mapped back to the text by `Ssml.WordsInText`) equal this spike's own
+  mapping of the raw cues on every paragraph (19/19, 18/18, 423/423 and so on), none starts on a
+  space, times rise, and the last word falls before the end of the sound. The SAPI times now land
+  inside the clip (Zira Desktop's last word at 137.1 s of 138.2 s, where uncorrected it was past
+  the end).
+- **Audio unchanged**: OneCore's word metadata leaves every voice's clip identical, sample for
+  sample. SAPI's end mark leaves Zira Desktop, Bdl, Clb and Slt identical; on David and Hazel
+  Desktop it adds exact-zero padding at the end (0.2 s at 1x) and nothing else. Saving, the
+  estimate and playback all drop that padding (`JoinPauses.WithoutTrailingZeros`), so saved files
+  don't change.
+- **Emoji, pinned down further by new `--probe` texts**: the one-short drift starts at the emoji's
+  own sentence, or at the next one when an entity comes before the emoji in that sentence
+  (`Tom & Jerry 👍 ran.` came back exact, then one short from `Then`). Both cases are corrected.
+  An **entity after an emoji** breaks the positions by varying amounts (-2, +2, -9, -10
+  characters in one sentence), which is the "second character of drift" in paragraph 2. A OneCore
+  clip like that reports no words, so its paragraph is highlighted alone
+  (`OneCoreVoiceProvider.PositionsCanBeMapped`).

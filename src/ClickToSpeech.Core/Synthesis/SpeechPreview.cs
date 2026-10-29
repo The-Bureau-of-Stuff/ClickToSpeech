@@ -12,11 +12,13 @@ namespace ClickToSpeech.Core.Synthesis;
 // shortens the quiet at the join, keeping the end of the first sentence's quiet tail first.
 public sealed class SpeechPreview
 {
-    private SpeechPreview(int sampleRate, PcmQueue samples, Task rest)
+    private IReadOnlyList<WordTiming> words;
+
+    private SpeechPreview(int sampleRate, PcmQueue samples, IReadOnlyList<WordTiming> firstWords)
     {
         SampleRate = sampleRate;
         Samples = samples;
-        Rest = rest;
+        words = firstWords;
     }
 
     public int SampleRate { get; }
@@ -25,7 +27,11 @@ public sealed class SpeechPreview
     public PcmQueue Samples { get; }
 
     // Completes once the whole paragraph is queued; faults if the rest's synthesis failed.
-    public Task Rest { get; }
+    public Task Rest { get; private set; } = Task.CompletedTask;
+
+    // Positioned in Samples and in the segment's text. The first sentence's are here once StartAsync
+    // returns, and the rest's are added before any of the rest's samples are queued.
+    public IReadOnlyList<WordTiming> Words => Volatile.Read(ref words);
 
     // Returns once the first sentence is ready to play.
     public static async Task<SpeechPreview> StartAsync(
@@ -37,31 +43,36 @@ public sealed class SpeechPreview
     {
         double rate = SpeechConverter.RateFor(segment, settings);
         IReadOnlyList<string> sentences = Segmenter.SplitSentences(segment.Text);
-        MonoPcm firstClip = await provider.SynthesizeSsmlAsync(
+        SpokenClip firstSpoken = await provider.SynthesizeSsmlAsync(
             voice, Ssml.ForText(sentences[0], voice.Language, settings.Pitch), rate, cancellationToken);
+        MonoPcm firstClip = firstSpoken.Audio;
 
         var samples = new PcmQueue();
+        var preview = new SpeechPreview(
+            firstClip.SampleRate, samples, Ssml.WordsInText(firstSpoken.Words, sentences[0]));
         short[] firstAudio = JoinPauses.WithoutTrailingZeros(firstClip.Samples).ToArray();
         if (sentences.Count == 1)
         {
             samples.Append(firstAudio);
             samples.Complete();
-            return new SpeechPreview(firstClip.SampleRate, samples, Task.CompletedTask);
+            return preview;
         }
 
         // The quiet tail is held back until the rest arrives, which decides how much of it to keep.
         int firstQuiet = JoinPauses.TrailingQuietSamples(firstAudio);
         samples.Append(firstAudio[..^firstQuiet]);
-        string restText = string.Join(" ", sentences.Skip(1));
-        Task restQueued = QueueRestAsync();
-        return new SpeechPreview(firstClip.SampleRate, samples, restQueued);
+        int restStart = segment.Text.IndexOf(sentences[1], sentences[0].Length, StringComparison.Ordinal);
+        string restText = segment.Text[restStart..];
+        preview.Rest = QueueRestAsync();
+        return preview;
 
         async Task QueueRestAsync()
         {
             try
             {
-                MonoPcm restClip = await provider.SynthesizeSsmlAsync(
+                SpokenClip restSpoken = await provider.SynthesizeSsmlAsync(
                     voice, Ssml.ForText(restText, voice.Language, settings.Pitch), rate, cancellationToken);
+                MonoPcm restClip = restSpoken.Audio;
                 if (restClip.SampleRate != firstClip.SampleRate)
                 {
                     throw new InvalidOperationException(
@@ -81,6 +92,16 @@ public sealed class SpeechPreview
                 int restQuiet = JoinPauses.LeadingQuietSamples(restAudio);
                 int tailKept = Math.Min(firstQuiet, pause - Math.Min(restQuiet, pause / 2));
                 int leadKept = Math.Min(restQuiet, pause - tailKept);
+
+                // The join moves the rest's samples by what it adds and trims, and a word timed inside
+                // the lead-in trimmed away starts where the kept audio does.
+                int restShift = firstAudio.Length - firstQuiet + pause - restQuiet;
+                int keptFrom = firstAudio.Length - firstQuiet + pause - leadKept;
+                IEnumerable<WordTiming> restWords = Ssml.WordsInText(restSpoken.Words, restText)
+                    .Select(word => word.Shifted(restShift, restStart))
+                    .Select(word => word with { Sample = Math.Max(word.Sample, keptFrom) });
+                Volatile.Write(ref preview.words, [.. preview.words, .. restWords]);
+
                 samples.Append(firstAudio[^firstQuiet..][..tailKept]);
                 samples.Append(new short[pause - tailKept - leadKept]);
                 samples.Append(restAudio[(restQuiet - leadKept)..]);

@@ -173,7 +173,7 @@ public sealed class SpeechConverterTests : IDisposable
 
         public IReadOnlyList<Voice> ListVoices() => [FakeVoice];
 
-        public Task<MonoPcm> SynthesizeSsmlAsync(
+        public Task<SpokenClip> SynthesizeSsmlAsync(
             Voice voice, string ssml, double speakingRate, CancellationToken cancellationToken)
         {
             calls++;
@@ -189,7 +189,7 @@ public sealed class SpeechConverterTests : IDisposable
             short[] tone = Enumerable.Range(0, SampleRate)
                 .Select(i => (short)(8000 * Math.Sin(2 * Math.PI * 440 * i / SampleRate)))
                 .ToArray();
-            return Task.FromResult(new MonoPcm(SampleRate, tone));
+            return Task.FromResult(new SpokenClip(new MonoPcm(SampleRate, tone), []));
         }
     }
 }

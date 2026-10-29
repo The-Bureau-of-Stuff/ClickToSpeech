@@ -43,4 +43,31 @@ public class SsmlTests
 
         Assert.Contains("<prosody pitch='x-high'><s>A &amp; B</s></prosody></speak>", ssml);
     }
+
+    // The SSML's text is "One here.Two there." with no space between the sentences, so "Two" at 9
+    // there is 10 in the text, and everything after the gap moves by one.
+    [Fact]
+    public void WordsInText_PutsBackTheSpaceBetweenSentences()
+    {
+        const string text = "One here. Two there.";
+        WordTiming[] words = [new(0, 0, 3), new(50, 4, 5), new(90, 9, 3), new(120, 13, 6)];
+
+        IReadOnlyList<WordTiming> mapped = Ssml.WordsInText(words, text);
+
+        Assert.Equal([new(0, 0, 3), new(50, 4, 5), new(90, 10, 3), new(120, 14, 6)], mapped);
+        Assert.Equal(
+            ["One", "here.", "Two", "there."], mapped.Select(word => text.Substring(word.TextStart, word.TextLength)));
+    }
+
+    // OneCore read "7-3" as three words, each cue covering the whole token (spike): the highlight
+    // lights it once, at the first cue's time.
+    [Fact]
+    public void WordsInText_RepeatedCuesForOneRange_GiveOneWord()
+    {
+        WordTiming[] words = [new(0, 0, 6), new(100, 7, 3), new(180, 7, 3), new(220, 7, 3), new(300, 11, 2)];
+
+        IReadOnlyList<WordTiming> mapped = Ssml.WordsInText(words, "scored 7-3 at");
+
+        Assert.Equal([new(0, 0, 6), new(100, 7, 3), new(300, 11, 2)], mapped);
+    }
 }
