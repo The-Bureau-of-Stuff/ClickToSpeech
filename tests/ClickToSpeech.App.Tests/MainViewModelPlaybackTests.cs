@@ -162,6 +162,111 @@ public sealed class MainViewModelPlaybackTests
         Assert.InRange(viewModel.TimeRemaining!.Value.TotalSeconds, 5.99, 6.01);
     });
 
+    // The pane lights what the player is at, not what the reader has reached. A word stays lit to the
+    // end of its paragraph's clip; the pause after it belongs to the next paragraph, lit with no word
+    // until its first word starts.
+    [Fact]
+    public void Heard_FollowsTheWordAtThePlayersPosition() => SingleThreadContext.Run(async () =>
+    {
+        provider.ReportsWords = true;
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        DocumentItem document = viewModel.Documents[0];
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        List<short> samples = await ReadToEndAsync(player.Streams[0]);
+        long one = ClipStart(samples, "Paragraph one.");
+        long two = ClipStart(samples, "Paragraph two.");
+        Assert.True(two > one + FakeProvider.ClipLength, "No pause between the paragraphs.");
+
+        Assert.Equal(new HeardText(document, 0, 0, 9), HeardAt(viewModel, one + FakeProvider.WordSample));
+        Assert.Equal(new HeardText(document, 0, 10, 3), HeardAt(viewModel, one + FakeProvider.ClipLength - 1));
+        Assert.Equal(new HeardText(document, 1, 0, 0), HeardAt(viewModel, two - 1));
+        Assert.Equal(new HeardText(document, 1, 0, 0), HeardAt(viewModel, two + FakeProvider.WordSample - 1));
+        Assert.Equal(new HeardText(document, 1, 0, 9), HeardAt(viewModel, two + FakeProvider.WordSample));
+        Assert.Equal(new HeardText(document, 1, 10, 3), HeardAt(viewModel, two + FakeProvider.SecondWordSample));
+    });
+
+    [Fact]
+    public void Heard_AVoiceWithoutWords_LightsTheParagraphOnly() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        long two = ClipStart(await ReadToEndAsync(player.Streams[0]), "Paragraph two.");
+
+        Assert.Equal(new HeardText(viewModel.Documents[0], 1, 0, 0), HeardAt(viewModel, two + FakeProvider.SecondWordSample));
+    });
+
+    // Paused keeps the word lit; Stop clears it (the PROGRESS note).
+    [Fact]
+    public void Heard_StaysLitWhilePausedAndIsClearedByStop() => SingleThreadContext.Run(async () =>
+    {
+        provider.ReportsWords = true;
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        long one = ClipStart(await ReadToEndAsync(player.Streams[0]), "Paragraph one.");
+        HeardText? lit = HeardAt(viewModel, one + FakeProvider.SecondWordSample);
+        Assert.Equal(new HeardText(viewModel.Documents[0], 0, 10, 3), lit);
+
+        await viewModel.PlayOrPauseAsync();
+        Assert.True(viewModel.IsPaused);
+        Assert.Equal(lit, viewModel.Heard);
+
+        viewModel.StopPlayback();
+        Assert.Null(viewModel.Heard);
+    });
+
+    // Stopped, a click plays from the paragraph clicked, which is lit before any audio.
+    [Fact]
+    public void PlayFromParagraph_WhileStopped_StartsThere() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+
+        _ = viewModel.PlayFromParagraphAsync(2);
+
+        Assert.True(viewModel.IsPlaying);
+        Assert.Equal(new HeardText(viewModel.Documents[0], 2, 0, 0), viewModel.Heard);
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[0]);
+        Assert.Equal(["Paragraph three.", "Paragraph four."], heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    // Playing, a click moves playback: the stream playing ends and its synthesis with it, and a new one
+    // starts at the paragraph clicked, which may be behind the one playing.
+    [Fact]
+    public void PlayFromParagraph_WhilePlaying_MovesPlaybackThere() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayFromParagraphAsync(3);
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        _ = viewModel.PlayFromParagraphAsync(1);
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        Assert.Equal(1, player.StopCount);
+        Assert.Equal(0, await player.Streams[0].ReadAsync(new short[100], CancellationToken.None).WaitAsync(Timeout));
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal(
+            ["Paragraph two.", "Paragraph three.", "Paragraph four."], heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    private HeardText? HeardAt(MainViewModel viewModel, long samplePosition)
+    {
+        player.SamplePosition = samplePosition;
+        player.RaisePositionChanged();
+        return viewModel.Heard;
+    }
+
+    // Where in the stream's samples the clip synthesised for paragraph starts.
+    private long ClipStart(List<short> samples, string paragraph)
+    {
+        IReadOnlyList<FakeProvider.Call> calls = provider.Calls;
+        int start = samples.FindIndex(sample => sample != 0 && calls[FakeProvider.CallOf(sample)].Paragraph == paragraph);
+        Assert.True(start >= 0, $"No clip for {paragraph}");
+        return start;
+    }
+
     // The voice is chosen after the document has text, as at launch, so the estimate is timed on it.
     private MainViewModel CreateViewModel(IReadOnlyList<DocumentBlock> blocks)
     {
@@ -250,6 +355,8 @@ public sealed class MainViewModelPlaybackTests
     private sealed class FakeProvider : IVoiceProvider
     {
         public const int ClipLength = 1000;
+        public const int WordSample = 100;
+        public const int SecondWordSample = 500;
 
         private readonly object callsLock = new();
         private readonly List<Call> calls = [];
@@ -259,6 +366,10 @@ public sealed class MainViewModelPlaybackTests
         public sealed record Call(Voice Voice, string Ssml, string Paragraph);
 
         public Func<string, int> ClipLengthFor { get; set; } = _ => ClipLength;
+
+        // Every clip then reports two words: its first 9 characters at WordSample and the 3 after the
+        // space at SecondWordSample, which is "Paragraph" and "one" in "Paragraph one.".
+        public bool ReportsWords { get; set; }
 
         public IReadOnlyList<Call> Calls
         {
@@ -287,7 +398,8 @@ public sealed class MainViewModelPlaybackTests
 
             short level = (short)(1000 + (10 * index));
             short[] samples = Enumerable.Repeat(level, ClipLengthFor(ssml)).ToArray();
-            return Task.FromResult(new SpokenClip(new MonoPcm(16000, samples), []));
+            WordTiming[] words = ReportsWords ? [new(WordSample, 0, 9), new(SecondWordSample, 10, 3)] : [];
+            return Task.FromResult(new SpokenClip(new MonoPcm(16000, samples), words));
         }
 
         private static IEnumerable<string> SentencesOf(string ssml) =>

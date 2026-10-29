@@ -10,7 +10,7 @@ public interface IPlaybackPlayer : IDisposable
     // The stream playing has been heard to its end: its ReadAsync returned 0.
     event EventHandler? StreamEnded;
 
-    // A few times a second while playing.
+    // Often enough to follow word by word while playing; not while paused.
     event EventHandler? PositionChanged;
 
     // How far into the stream playing the listener is, in that stream's samples.

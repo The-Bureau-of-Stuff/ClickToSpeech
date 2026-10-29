@@ -12,6 +12,11 @@
                 <ResourceDictionary Source="ms-appx:///Bureau.Common/Themes/Palette.xaml"/>
                 <ResourceDictionary Source="ms-appx:///Bureau.Common/Themes/Styles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Read aloud in the text pane: the paragraph heard faintly, its word more strongly.
+                 Tints of the accent, so neither reads as a text selection's solid accent. -->
+            <SolidColorBrush x:Key="HeardParagraphBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12"/>
+            <SolidColorBrush x:Key="HeardWordBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.4"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

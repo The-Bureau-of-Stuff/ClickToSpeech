@@ -11,6 +11,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.ApplicationModel.Resources;
@@ -42,6 +43,18 @@ public sealed partial class MainWindow : Window
     // Set once the user has answered a close prompt, so the Close() that follows isn't asked again.
     private bool _closeConfirmed;
 
+    // Following playback in the text pane waits this long after the user last scrolled it, so it doesn't
+    // pull the text from under someone reading ahead or back.
+    private const long FollowPauseMilliseconds = 5000;
+
+    private static readonly Brush UnlitBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+    // The pane's block element lit as heard, if it is realised, and the block last brought into view;
+    // null after the selection changes so the playing paragraph is brought back into view.
+    private Border? _litBlock;
+    private int? _followedBlock;
+    private long _userScrolledAt = -FollowPauseMilliseconds;
+
     public MainWindow(LaunchSelection selection)
     {
         InitializeComponent();
@@ -58,6 +71,18 @@ public sealed partial class MainWindow : Window
         RootGrid.AddHandler(UIElement.DragOverEvent, new DragEventHandler(RootGrid_DragOver), true);
         RootGrid.AddHandler(UIElement.DropEvent, new DragEventHandler(RootGrid_Drop), true);
 
+        // Handled events too: a TextBlock with selection on handles the pointer and keys itself.
+        BlocksRepeater.AddHandler(UIElement.TappedEvent, new TappedEventHandler(BlocksRepeater_Tapped), true);
+        BlocksRepeater.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(BlocksRepeater_KeyDown), true);
+
+        // The user scrolling the pane: the wheel, a touch or touchpad pan, the scroll bar, the keys.
+        // ViewChanging can't tell, as it fires for the pane's own follow and the repeater's anchoring too.
+        PreviewScrollViewer.AddHandler(
+            UIElement.PointerWheelChangedEvent, new PointerEventHandler((_, _) => NoteUserScrolled()), true);
+        PreviewScrollViewer.DirectManipulationStarted += (_, _) => NoteUserScrolled();
+        PreviewScrollViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PreviewScrollViewer_PointerPressed), true);
+        PreviewScrollViewer.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(PreviewScrollViewer_KeyDown), true);
+
         ViewModel.ErrorReported += (_, message) => ShowError(message);
         ViewModel.PropertyChanged += (_, args) =>
         {
@@ -73,9 +98,15 @@ public sealed partial class MainWindow : Window
             }
 
             // Another document's text starts at its beginning, not at the last one's scroll offset.
+            if (args.PropertyName == nameof(MainViewModel.Heard))
+            {
+                ShowHeard();
+            }
+
             if (args.PropertyName == nameof(MainViewModel.SelectedDocument))
             {
                 PreviewScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
+                _followedBlock = null;
 
                 // Selected in the list too when the view model chose it (the first document at
                 // launch), but never by replacing a multiple selection that already contains it.
@@ -556,6 +587,170 @@ public sealed partial class MainWindow : Window
     private async void NextParagraphButton_Click(object sender, RoutedEventArgs e) =>
         await ViewModel.NextParagraphAsync();
 
+    // A click anywhere in a block plays from it, playing or not. A drag to select text is no tap, so
+    // selecting still works.
+    private async void BlocksRepeater_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (BlockIndexOf(e.OriginalSource as DependencyObject) is int block)
+        {
+            await ViewModel.PlayFromParagraphAsync(block);
+        }
+    }
+
+    // Enter or Space on a focused block plays from it, as on a button. Only on the block itself: on its
+    // TextBlock, which takes focus once text is selected in it, Enter stays Save.
+    private async void BlocksRepeater_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Enter or VirtualKey.Space && IsFocusedBlock(e.OriginalSource))
+        {
+            e.Handled = true;
+            await ViewModel.PlayFromParagraphAsync(BlocksRepeater.GetElementIndex((UIElement)e.OriginalSource));
+        }
+    }
+
+    private bool IsFocusedBlock(object source) =>
+        source is UIElement element && BlocksRepeater.GetElementIndex(element) >= 0;
+
+    // The index of the block holding source, or null outside every block.
+    private int? BlockIndexOf(DependencyObject? source)
+    {
+        for (DependencyObject? element = source; element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element is UIElement child && VisualTreeHelper.GetParent(child) == BlocksRepeater)
+            {
+                int index = BlocksRepeater.GetElementIndex(child);
+                return index >= 0 ? index : null;
+            }
+        }
+
+        return null;
+    }
+
+    // A block coming into view as the pane scrolls may be a recycled one that was lit, or the heard one.
+    private void BlocksRepeater_ElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element == _litBlock)
+        {
+            Unlight(_litBlock);
+            _litBlock = null;
+        }
+
+        if (HeardInPane() is HeardText heard && heard.Block == args.Index && args.Element is Border block)
+        {
+            Light(block, heard);
+        }
+    }
+
+    private void BlocksRepeater_ElementClearing(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element == _litBlock)
+        {
+            Unlight(_litBlock);
+            _litBlock = null;
+        }
+    }
+
+    // The heard block and word lit if the pane shows them, and the block brought into view when
+    // playback moves to another one, unless the user has just scrolled the pane.
+    private void ShowHeard()
+    {
+        HeardText? heard = HeardInPane();
+        Border? block = heard is HeardText shown ? BlocksRepeater.TryGetElement(shown.Block) as Border : null;
+        if (block != _litBlock && _litBlock is not null)
+        {
+            Unlight(_litBlock);
+        }
+
+        _litBlock = block;
+        if (heard is not HeardText playing)
+        {
+            _followedBlock = null;
+            return;
+        }
+
+        if (block is not null)
+        {
+            Light(block, playing);
+        }
+
+        if (playing.Block != _followedBlock
+            && Environment.TickCount64 - _userScrolledAt > FollowPauseMilliseconds)
+        {
+            _followedBlock = playing.Block;
+            BringBlockIntoView(playing.Block);
+        }
+    }
+
+    private HeardText? HeardInPane() =>
+        ViewModel.Heard is HeardText heard && heard.Document == ViewModel.SelectedDocument ? heard : null;
+
+    // A new TextHighlighter each time: one already in TextHighlighters isn't redrawn when its Ranges
+    // change.
+    private static void Light(Border block, HeardText heard)
+    {
+        block.Background = (Brush)Application.Current.Resources["HeardParagraphBrush"];
+        var text = (TextBlock)block.Child;
+        text.TextHighlighters.Clear();
+        if (heard.WordLength > 0)
+        {
+            text.TextHighlighters.Add(new TextHighlighter
+            {
+                Background = (Brush)Application.Current.Resources["HeardWordBrush"],
+                Ranges = { new TextRange { StartIndex = heard.WordStart, Length = heard.WordLength } },
+            });
+        }
+    }
+
+    private static void Unlight(Border block)
+    {
+        block.Background = UnlitBrush;
+        ((TextBlock)block.Child).TextHighlighters.Clear();
+    }
+
+    // To the top of the pane, like turning a page, but only when the block isn't already all in view.
+    // The repeater virtualises, so a block far off is created first (ItemsRepeater's documented way).
+    private void BringBlockIntoView(int index)
+    {
+        if (BlocksRepeater.TryGetElement(index) is UIElement realised && IsAllInView(realised))
+        {
+            return;
+        }
+
+        BlocksRepeater.GetOrCreateElement(index).StartBringIntoView(
+            new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = true });
+    }
+
+    private bool IsAllInView(UIElement element)
+    {
+        Windows.Foundation.Rect bounds = element.TransformToVisual(PreviewScrollViewer)
+            .TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualSize.X, element.ActualSize.Y));
+        return element.ActualSize.Y > 0 && bounds.Top >= 0 && bounds.Bottom <= PreviewScrollViewer.ViewportHeight;
+    }
+
+    private void NoteUserScrolled() => _userScrolledAt = Environment.TickCount64;
+
+    private void PreviewScrollViewer_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        for (var element = e.OriginalSource as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element is ScrollBar)
+            {
+                NoteUserScrolled();
+                return;
+            }
+        }
+    }
+
+    // The arrow keys count: they move focus between blocks, which scrolls the pane to the focused one.
+    private void PreviewScrollViewer_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Up or VirtualKey.Down or VirtualKey.PageUp or VirtualKey.PageDown
+            or VirtualKey.Home or VirtualKey.End)
+        {
+            NoteUserScrolled();
+        }
+    }
+
     private async void GetMoreVoicesLink_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("ms-settings:speech"));
 
@@ -591,8 +786,8 @@ public sealed partial class MainWindow : Window
     }
 
     // Undo works wherever focus is, not only in the list, and so does Enter for Save (spec §0.3).
-    // Enter is left alone on a button or a combo box, which act on it themselves (it would start
-    // playing and a save at once), and while a dialog, menu or drop-down is open.
+    // Enter is left alone on a button, a combo box or a block of the text pane, which act on it
+    // themselves (it would start playing and a save at once), and while a dialog, menu or drop-down is open.
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
@@ -604,6 +799,7 @@ public sealed partial class MainWindow : Window
         }
         else if (e.Key == VirtualKey.Enter
             && e.OriginalSource is not (ButtonBase or ComboBox)
+            && !IsFocusedBlock(e.OriginalSource)
             && VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Count == 0)
         {
             e.Handled = true;

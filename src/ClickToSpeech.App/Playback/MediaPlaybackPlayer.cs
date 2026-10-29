@@ -12,9 +12,10 @@ namespace ClickToSpeech.App.Playback;
 // stream (a new one at a change of engine) gets a source of its own.
 public sealed class MediaPlaybackPlayer : IPlaybackPlayer
 {
-    // How often PositionChanged is raised: often enough for the time remaining. The word highlight
-    // may want it faster.
-    private static readonly TimeSpan PositionInterval = TimeSpan.FromMilliseconds(200);
+    // How often PositionChanged is raised: for the word highlight. At 1.8x a short word lasts about
+    // 100 ms, which 200 ms ticks could skip entirely; 50 ms lights every word and lags at most 50 ms.
+    // Each tick is a position read and two lookups, and the pane redraws only when the word changes.
+    private static readonly TimeSpan PositionInterval = TimeSpan.FromMilliseconds(50);
 
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly MediaPlayer _player = new();

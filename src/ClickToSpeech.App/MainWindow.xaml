@@ -16,24 +16,42 @@
         <Grid.Resources>
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
             <converters:BlockTemplateSelector x:Key="BlockTemplate">
+                <!-- Each block is a Border holding its TextBlock: the Border takes the heard
+                     paragraph's highlight and keyboard focus, so a paragraph can be chosen to play
+                     from (MainWindow.ShowHeard and BlocksRepeater_KeyDown). Transparent, not unset,
+                     so a click on its padding still lands on it. -->
                 <converters:BlockTemplateSelector.HeadingTemplate>
                     <DataTemplate x:DataType="documents:DocumentBlock">
-                        <TextBlock
-                            Text="{x:Bind Text}"
-                            Style="{StaticResource SubtitleTextBlockStyle}"
-                            TextWrapping="Wrap"
-                            IsTextSelectionEnabled="True"
-                            Margin="0,12,0,8"/>
+                        <Border
+                            Background="Transparent"
+                            CornerRadius="4"
+                            Padding="8,4"
+                            Margin="0,8,0,0"
+                            IsTabStop="True"
+                            UseSystemFocusVisuals="True">
+                            <TextBlock
+                                Text="{x:Bind Text}"
+                                Style="{StaticResource SubtitleTextBlockStyle}"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True"/>
+                        </Border>
                     </DataTemplate>
                 </converters:BlockTemplateSelector.HeadingTemplate>
                 <converters:BlockTemplateSelector.ParagraphTemplate>
                     <DataTemplate x:DataType="documents:DocumentBlock">
-                        <TextBlock
-                            Text="{x:Bind Text}"
-                            TextWrapping="Wrap"
-                            IsTextSelectionEnabled="True"
-                            LineHeight="22"
-                            Margin="0,0,0,12"/>
+                        <Border
+                            Background="Transparent"
+                            CornerRadius="4"
+                            Padding="8,4"
+                            Margin="0,0,0,4"
+                            IsTabStop="True"
+                            UseSystemFocusVisuals="True">
+                            <TextBlock
+                                Text="{x:Bind Text}"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True"
+                                LineHeight="22"/>
+                        </Border>
                     </DataTemplate>
                 </converters:BlockTemplateSelector.ParagraphTemplate>
             </converters:BlockTemplateSelector>
@@ -516,7 +534,9 @@
 
                     <!-- Preview pane (spec §4.5): read-only, so a bad extraction is caught before
                          minutes go on synthesis. ItemsRepeater virtualises, which a 568-page book
-                         needs. -->
+                         needs. The text sits 20 in as before: the pane's 12 and each block's 8. Tab
+                         enters the text once and the arrow keys move between its blocks, or a long
+                         book would be thousands of tab stops. -->
                     <Border
                         Grid.Row="3"
                         Background="{ThemeResource AppPanelBackgroundBrush}"
@@ -524,8 +544,13 @@
                         BorderThickness="1"
                         CornerRadius="4">
                         <Grid>
-                            <ScrollViewer x:Name="PreviewScrollViewer" x:Uid="PreviewScrollViewer" Padding="20,12,20,12">
+                            <ScrollViewer x:Name="PreviewScrollViewer" x:Uid="PreviewScrollViewer" Padding="12,8,12,12">
                                 <ItemsRepeater
+                                    x:Name="BlocksRepeater"
+                                    TabFocusNavigation="Once"
+                                    XYFocusKeyboardNavigation="Enabled"
+                                    ElementPrepared="BlocksRepeater_ElementPrepared"
+                                    ElementClearing="BlocksRepeater_ElementClearing"
                                     ItemsSource="{x:Bind ViewModel.SelectedDocument.Blocks, Mode=OneWay}"
                                     ItemTemplate="{StaticResource BlockTemplate}"
                                     MaxWidth="760"

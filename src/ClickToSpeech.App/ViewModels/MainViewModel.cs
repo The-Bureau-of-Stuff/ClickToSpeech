@@ -184,6 +184,10 @@ public partial class MainViewModel : ObservableObject
         ? string.Format(AppStrings.Get("TimeRemainingFormat"), EstimateText.Format(remaining))
         : "";
 
+    // What the text pane lights: set from Play, kept while paused, null after Stop or the end.
+    [ObservableProperty]
+    private HeardText? _heard;
+
     // The message bar's error row. The window shows it, and the window's own errors, itself.
     public event EventHandler<string>? ErrorReported;
 
@@ -1044,6 +1048,17 @@ public partial class MainViewModel : ObservableObject
         IsPaused = false;
         _remainingFromBlock = null;
         TimeRemaining = null;
+        Heard = null;
+    }
+
+    // A paragraph clicked in the text pane, or chosen there from the keyboard: playing or not, playback
+    // goes on from it.
+    public async Task PlayFromParagraphAsync(int block)
+    {
+        if (SelectedDocument is { HasText: true } document && block >= 0 && block < document.Blocks.Count)
+        {
+            await PlayFromAsync(document, block);
+        }
     }
 
     public Task NextParagraphAsync() => SkipParagraphsAsync(1);
@@ -1089,6 +1104,9 @@ public partial class MainViewModel : ObservableObject
         _playingDocument = document;
         IsPlaying = true;
         ShowTimeRemaining(block);
+
+        // Lit before first audio, so a click is answered at once.
+        Heard = new HeardText(document, block, 0, 0);
         if (_player is null)
         {
             _player = _createPlayer();
@@ -1155,13 +1173,19 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // The highlight task follows the word from here too.
+    // Heard changes only when the word or paragraph does, so the pane isn't redrawn on every tick.
     private void OnPlayerPositionChanged(object? sender, EventArgs e)
     {
-        if (HeardParagraph() is PlaybackParagraph heard)
+        if (_playbackStream is not PlaybackStream stream || _player is null || _playingDocument is not DocumentItem document)
         {
-            ShowTimeRemaining(heard.Block);
+            return;
         }
+
+        long position = _player.SamplePosition;
+        PlaybackParagraph paragraph = stream.ParagraphAt(position);
+        ShowTimeRemaining(paragraph.Block);
+        PlaybackWord? word = stream.WordAt(position);
+        Heard = new HeardText(document, paragraph.Block, word?.Start ?? 0, word?.Length ?? 0);
     }
 
     // A change while playing takes effect from the next paragraph (Gavin 2026-10-29). The engine

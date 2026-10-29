@@ -3,6 +3,12 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.16 — unreleased
+
+### Improvements
+
+- While reading aloud, the text pane highlights the paragraph being read and the word being spoken, and keeps it in view. Click a paragraph, or press Enter on it, to start reading from there.
+
 ## 0.7.15 — unreleased
 
 ### Improvements
