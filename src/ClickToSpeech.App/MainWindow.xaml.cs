@@ -20,6 +20,7 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 
 namespace ClickToSpeech.App;
 
@@ -55,11 +56,21 @@ public sealed partial class MainWindow : Window
     private int? _followedBlock;
     private long _userScrolledAt = -FollowPauseMilliseconds;
 
+    // A click in the pane plays from its block once Windows' double-click time has passed with no
+    // second click, since a double-click selects a word and must not start or restart playback.
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _clickTimer;
+    private int? _clickedBlock;
+
     public MainWindow(LaunchSelection selection)
     {
         InitializeComponent();
         ViewModel = new MainViewModel(DispatcherQueue, _engines);
         RootGrid.DataContext = ViewModel;
+
+        _clickTimer = DispatcherQueue.CreateTimer();
+        _clickTimer.Interval = TimeSpan.FromMilliseconds(new UISettings().DoubleClickTime);
+        _clickTimer.IsRepeating = false;
+        _clickTimer.Tick += ClickTimer_Tick;
 
         // ListView handles arrow keys (and Ctrl+arrows) itself and marks them handled before a
         // KeyDown attribute's handler sees them (Bureau.Common lessons.md → Routed events).
@@ -73,6 +84,8 @@ public sealed partial class MainWindow : Window
 
         // Handled events too: a TextBlock with selection on handles the pointer and keys itself.
         BlocksRepeater.AddHandler(UIElement.TappedEvent, new TappedEventHandler(BlocksRepeater_Tapped), true);
+        BlocksRepeater.AddHandler(
+            UIElement.DoubleTappedEvent, new DoubleTappedEventHandler(BlocksRepeater_DoubleTapped), true);
         BlocksRepeater.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(BlocksRepeater_KeyDown), true);
 
         // The user scrolling the pane: the wheel, a touch or touchpad pan, the scroll bar, the keys.
@@ -97,12 +110,12 @@ public sealed partial class MainWindow : Window
                 Title = FormatWindowTitle(ViewModel.FolderPath);
             }
 
-            // Another document's text starts at its beginning, not at the last one's scroll offset.
             if (args.PropertyName == nameof(MainViewModel.Heard))
             {
                 ShowHeard();
             }
 
+            // Another document's text starts at its beginning, not at the last one's scroll offset.
             if (args.PropertyName == nameof(MainViewModel.SelectedDocument))
             {
                 PreviewScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
@@ -154,6 +167,9 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             AppSettings.Save(CurrentSettings());
+
+            // A click pending its double-click wait would otherwise play on engines disposed below.
+            _clickTimer.Stop();
             ViewModel.ShutDown();
             _engines.Dispose();
         };
@@ -587,12 +603,31 @@ public sealed partial class MainWindow : Window
     private async void NextParagraphButton_Click(object sender, RoutedEventArgs e) =>
         await ViewModel.NextParagraphAsync();
 
-    // A click anywhere in a block plays from it, playing or not. A drag to select text is no tap, so
-    // selecting still works.
-    private async void BlocksRepeater_Tapped(object sender, TappedRoutedEventArgs e)
+    // A single click anywhere in a block plays from it, playing or not. A drag to select text is no
+    // tap and a double-click cancels the pending play, so selecting text in the pane still works
+    // (decided 2026-10-29).
+    private void BlocksRepeater_Tapped(object sender, TappedRoutedEventArgs e)
     {
-        if (BlockIndexOf(e.OriginalSource as DependencyObject) is int block)
+        _clickTimer.Stop();
+        _clickedBlock = BlockIndexOf(e.OriginalSource as DependencyObject);
+        if (_clickedBlock is not null)
         {
+            _clickTimer.Start();
+        }
+    }
+
+    private void BlocksRepeater_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        _clickTimer.Stop();
+        _clickedBlock = null;
+    }
+
+    private async void ClickTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        sender.Stop();
+        if (_clickedBlock is int block)
+        {
+            _clickedBlock = null;
             await ViewModel.PlayFromParagraphAsync(block);
         }
     }

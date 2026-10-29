@@ -3,6 +3,12 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.17 — unreleased
+
+### Improvements
+
+- Pause pressed before the first words are heard, or while the voice switches between Windows and Desktop voices, now holds instead of being ignored. Removing the document being read, or undoing its add, stops reading it. Double-click a word in the text pane to select it without starting or restarting reading; a single click still reads from that paragraph.
+
 ## 0.7.16 — unreleased
 
 ### Improvements

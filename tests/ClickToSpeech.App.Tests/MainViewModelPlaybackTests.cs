@@ -10,10 +10,11 @@ namespace ClickToSpeech.App.Tests;
 // Read aloud from the view model's side, with fake voices and a player that hears nothing: the test
 // reads the stream the view model hands the player, as the MediaStreamSource would. Every fake clip is
 // one level unique to its call, so a sample read says which call (voice, pitch) made it.
-public sealed class MainViewModelPlaybackTests
+public sealed class MainViewModelPlaybackTests : IDisposable
 {
     private static readonly Voice Zira = new(VoiceEngine.OneCore, "zira", "Zira", "en-US");
     private static readonly Voice Mark = new(VoiceEngine.OneCore, "mark", "Mark", "en-US");
+    private static readonly Voice David = new(VoiceEngine.Sapi5, "david", "David", "en-US");
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     private static readonly IReadOnlyList<DocumentBlock> FourParagraphs =
@@ -26,6 +27,9 @@ public sealed class MainViewModelPlaybackTests
 
     private readonly FakeProvider provider = new();
     private readonly FakePlayer player = new();
+    private readonly string folder = Directory.CreateTempSubdirectory("ClickToSpeechPlaybackTests").FullName;
+
+    public void Dispose() => Directory.Delete(folder, recursive: true);
 
     [Fact]
     public void PlayOrPause_WhilePlaying_PausesAndThenResumes() => SingleThreadContext.Run(async () =>
@@ -34,19 +38,168 @@ public sealed class MainViewModelPlaybackTests
         _ = viewModel.PlayOrPauseAsync();
         await WaitUntilAsync(() => player.Streams.Count == 1);
         Assert.True(viewModel.IsPlaying);
-        Assert.True(viewModel.IsHeard);
+        Assert.True(player.IsSounding);
 
         await viewModel.PlayOrPauseAsync();
 
         Assert.True(viewModel.IsPaused);
-        Assert.False(viewModel.IsHeard);
-        Assert.True(player.IsPaused);
+        Assert.False(player.IsSounding);
 
         await viewModel.PlayOrPauseAsync();
 
         Assert.False(viewModel.IsPaused);
-        Assert.False(player.IsPaused);
+        Assert.True(player.IsSounding);
         Assert.Single(player.Streams);
+    });
+
+    // Pause pressed while the first sentence is still being synthesised: there is nothing in the
+    // player to pause yet, so the stream must arrive paused.
+    [Fact]
+    public void PlayOrPause_BeforeTheFirstStream_HoldsThePause() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        var synthesised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Ready = _ => synthesised.Task;
+        _ = viewModel.PlayOrPauseAsync();
+        await viewModel.PlayOrPauseAsync();
+        Assert.True(viewModel.IsPaused);
+
+        synthesised.SetResult();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        Assert.False(player.IsSounding);
+        await viewModel.PlayOrPauseAsync();
+        Assert.True(player.IsSounding);
+    });
+
+    // The same gap at a change of engine: Zira's stream has ended and David's, at another sample rate,
+    // is still being synthesised when Pause is pressed.
+    [Fact]
+    public void PlayOrPause_WhileTheNextEnginesStreamIsMade_HoldsThePause() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        var davidSynthesised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Ready = voice => voice == David ? davidSynthesised.Task : Task.CompletedTask;
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        viewModel.SelectedVoice = viewModel.Voices.Single(option => option.Voice == David);
+        player.RaiseStreamEnded();
+
+        await viewModel.PlayOrPauseAsync();
+        Assert.True(viewModel.IsPaused);
+        davidSynthesised.SetResult();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        Assert.Equal(FakeProvider.SapiSampleRate, player.Streams[1].SampleRate);
+        Assert.False(player.IsSounding);
+    });
+
+    // Next and Previous count from the paragraph the player is at. The reader has made the whole
+    // document here, so counting from where it is would go past the end.
+    [Fact]
+    public void NextParagraph_WithTheReaderAhead_PlaysFromTheOneAfterThePlayers() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await PlayWithThePlayerAtParagraphTwoAsync();
+
+        _ = viewModel.NextParagraphAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal(["Paragraph three.", "Paragraph four."], heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    [Fact]
+    public void PreviousParagraph_WithTheReaderAhead_PlaysFromTheOneBeforeThePlayers() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await PlayWithThePlayerAtParagraphTwoAsync();
+
+        _ = viewModel.PreviousParagraphAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal(
+            ["Paragraph one.", "Paragraph two.", "Paragraph three.", "Paragraph four."],
+            heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    [Fact]
+    public void PreviousParagraph_OnTheFirst_RestartsIt() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        player.SamplePosition = 0;
+
+        _ = viewModel.PreviousParagraphAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal("Paragraph one.", heard[0].Paragraph);
+    });
+
+    // Past the last paragraph is the next document's first, which the carry-on task adds.
+    [Fact]
+    public void NextParagraph_OnTheLast_LeavesPlaybackAlone() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayFromParagraphAsync(3);
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        player.SamplePosition = 0;
+
+        await viewModel.NextParagraphAsync();
+
+        Assert.True(viewModel.IsPlaying);
+        Assert.Single(player.Streams);
+        Assert.Equal(0, player.StopCount);
+    });
+
+    // A removed document must not go on being read with no row left to say what is heard.
+    [Fact]
+    public void RemoveSelected_ThePlayingDocument_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.RemoveSelected([viewModel.Documents[0]]);
+
+        Assert.False(viewModel.IsPlaying);
+        Assert.Null(viewModel.Heard);
+        Assert.Equal(0, await player.Streams[0].ReadAsync(new short[100], CancellationToken.None).WaitAsync(Timeout));
+    });
+
+    [Fact]
+    public void RemoveSelected_AnotherDocument_PlaysOn() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        var other = new DocumentItem("other.txt");
+        other.ApplyText(FourParagraphs);
+        viewModel.Documents.Add(other);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.RemoveSelected([other]);
+
+        Assert.True(viewModel.IsPlaying);
+        Assert.Equal(0, player.StopCount);
+    });
+
+    [Fact]
+    public void Undo_OfTheAddOfThePlayingDocument_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        string path = Path.Combine(folder, "added.txt");
+        File.WriteAllText(path, "An added paragraph.");
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        await viewModel.AddFilesAsync([path], []);
+        viewModel.SelectedDocument = viewModel.Documents[1];
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.Undo();
+
+        Assert.Single(viewModel.Documents);
+        Assert.False(viewModel.IsPlaying);
+        Assert.Equal(1, player.StopCount);
     });
 
     // Stop cancels synthesis as well as the sound (Gavin 2026-10-29): the stream ends and the look-ahead
@@ -251,6 +404,18 @@ public sealed class MainViewModelPlaybackTests
             ["Paragraph two.", "Paragraph three.", "Paragraph four."], heard.Select(call => call.Paragraph).Distinct());
     });
 
+    // The whole document read into the first stream, as far ahead of the player as a reader can be,
+    // with the player at the start of paragraph two.
+    private async Task<MainViewModel> PlayWithThePlayerAtParagraphTwoAsync()
+    {
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        player.SamplePosition = ClipStart(await ReadToEndAsync(player.Streams[0]), "Paragraph two.");
+        Assert.Equal(1, player.Streams[0].ParagraphAt(player.SamplePosition).Block);
+        return viewModel;
+    }
+
     private HeardText? HeardAt(MainViewModel viewModel, long samplePosition)
     {
         player.SamplePosition = samplePosition;
@@ -272,7 +437,7 @@ public sealed class MainViewModelPlaybackTests
     {
         var viewModel = new MainViewModel(null!, null!, _ => provider, () => player)
         {
-            Voices = [new VoiceOption(Zira), new VoiceOption(Mark)],
+            Voices = [new VoiceOption(Zira), new VoiceOption(Mark), new VoiceOption(David)],
         };
         var document = new DocumentItem("document.txt");
         document.ApplyText(blocks);
@@ -325,7 +490,9 @@ public sealed class MainViewModelPlaybackTests
 
         public List<PlaybackStream> Streams { get; } = [];
 
-        public bool IsPaused { get; private set; }
+        // Whether the speakers would be playing: Play starts the stream, as MediaPlayer's does, so a
+        // view model that says paused while this is true is the bug a test can see.
+        public bool IsSounding { get; private set; }
 
         public int StopCount { get; private set; }
 
@@ -334,14 +501,18 @@ public sealed class MainViewModelPlaybackTests
         public void Play(PlaybackStream stream, CancellationToken cancellationToken)
         {
             Streams.Add(stream);
-            IsPaused = false;
+            IsSounding = true;
         }
 
-        public void Pause() => IsPaused = true;
+        public void Pause() => IsSounding = false;
 
-        public void Resume() => IsPaused = false;
+        public void Resume() => IsSounding = Streams.Count > 0;
 
-        public void Stop() => StopCount++;
+        public void Stop()
+        {
+            StopCount++;
+            IsSounding = false;
+        }
 
         public void Dispose()
         {
@@ -355,6 +526,7 @@ public sealed class MainViewModelPlaybackTests
     private sealed class FakeProvider : IVoiceProvider
     {
         public const int ClipLength = 1000;
+        public const int SapiSampleRate = 22050;
         public const int WordSample = 100;
         public const int SecondWordSample = 500;
 
@@ -366,6 +538,9 @@ public sealed class MainViewModelPlaybackTests
         public sealed record Call(Voice Voice, string Ssml, string Paragraph);
 
         public Func<string, int> ClipLengthFor { get; set; } = _ => ClipLength;
+
+        // Each call waits for the voice's task before it returns: a test holds a synthesis with it.
+        public Func<Voice, Task> Ready { get; set; } = _ => Task.CompletedTask;
 
         // Every clip then reports two words: its first 9 characters at WordSample and the 3 after the
         // space at SecondWordSample, which is "Paragraph" and "one" in "Paragraph one.".
@@ -384,9 +559,10 @@ public sealed class MainViewModelPlaybackTests
 
         public static int CallOf(short level) => (level - 1000) / 10;
 
-        public IReadOnlyList<Voice> ListVoices() => [Zira, Mark];
+        public IReadOnlyList<Voice> ListVoices() => [Zira, Mark, David];
 
-        public Task<SpokenClip> SynthesizeSsmlAsync(
+        // At the engine's own rate, so a change to David is a change of stream.
+        public async Task<SpokenClip> SynthesizeSsmlAsync(
             Voice voice, string ssml, double speakingRate, CancellationToken cancellationToken)
         {
             int index;
@@ -396,10 +572,12 @@ public sealed class MainViewModelPlaybackTests
                 calls.Add(new Call(voice, ssml, string.Concat(SentencesOf(ssml))));
             }
 
+            await Ready(voice).WaitAsync(cancellationToken);
             short level = (short)(1000 + (10 * index));
             short[] samples = Enumerable.Repeat(level, ClipLengthFor(ssml)).ToArray();
             WordTiming[] words = ReportsWords ? [new(WordSample, 0, 9), new(SecondWordSample, 10, 3)] : [];
-            return Task.FromResult(new SpokenClip(new MonoPcm(16000, samples), words));
+            int sampleRate = voice.Engine == VoiceEngine.Sapi5 ? SapiSampleRate : 16000;
+            return new SpokenClip(new MonoPcm(sampleRate, samples), words);
         }
 
         private static IEnumerable<string> SentencesOf(string ssml) =>

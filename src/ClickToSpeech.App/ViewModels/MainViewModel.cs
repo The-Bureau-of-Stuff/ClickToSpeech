@@ -153,24 +153,23 @@ public partial class MainViewModel : ObservableObject
     // Set from Play until Stop or the end, paused included.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanPlay))]
-    [NotifyPropertyChangedFor(nameof(IsHeard))]
     [NotifyPropertyChangedFor(nameof(PlayButtonText))]
     [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
     private bool _isPlaying;
 
+    // Set by Pause before the first stream or between two streams too: PlayNextStreamAsync holds it.
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsHeard))]
     [NotifyPropertyChangedFor(nameof(PlayButtonText))]
     [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
     private bool _isPaused;
 
     // Playing and not paused: the Play button is Pause then.
-    public bool IsHeard => IsPlaying && !IsPaused;
+    private bool IsSounding => IsPlaying && !IsPaused;
 
-    public string PlayButtonText => AppStrings.Get(IsHeard ? "PauseText" : "PlayText");
+    public string PlayButtonText => AppStrings.Get(IsSounding ? "PauseText" : "PlayText");
 
-    // Segoe Fluent Icons: Pause while it is heard, Play otherwise.
-    public string PlayButtonGlyph => IsHeard ? "\uE769" : "\uE768";
+    // Segoe Fluent Icons: Pause while it sounds, Play otherwise.
+    public string PlayButtonGlyph => IsSounding ? "\uE769" : "\uE768";
 
     public bool CanPlay => IsPlaying || (SelectedVoice is not null && DocumentToPlay() is not null);
 
@@ -329,6 +328,7 @@ public partial class MainViewModel : ObservableObject
             }
             _suppressCollectionTracking = false;
             StopReading(added);
+            StopPlaybackOfAny(added);
             ShowADocumentIfNoneShown();
             RefreshListState();
         });
@@ -495,6 +495,15 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    // A removed document must not go on being read aloud with no row left to show what is heard.
+    private void StopPlaybackOfAny(IEnumerable<DocumentItem> items)
+    {
+        if (_playingDocument is DocumentItem playing && items.Contains(playing))
+        {
+            StopPlayback();
+        }
+    }
+
     // After an undo puts documents back: any whose read was stopped, and has finished stopping, is
     // read again. One still stopping restarts itself (ReadAsync).
     private void ReadAgainIfStopped(IEnumerable<DocumentItem> items)
@@ -569,6 +578,7 @@ public partial class MainViewModel : ObservableObject
         }
         _suppressCollectionTracking = false;
         StopReading(removed.Select(x => x.Item));
+        StopPlaybackOfAny(removed.Select(x => x.Item));
         ShowADocumentIfNoneShown();
         RefreshListState();
 
@@ -1137,7 +1147,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     // The first stream, and after a stream ends the one that carries on at the other engine's sample
-    // rate. None left means playback is over.
+    // rate. None left means playback is over. Pause can be pressed while either is being synthesised,
+    // with no stream in the player to pause, so a stream that arrives paused is paused at once.
     private async Task PlayNextStreamAsync(SpeechPlayback playback, CancellationToken cancellationToken)
     {
         PlaybackStream? stream = await playback.NextStreamAsync(cancellationToken);
@@ -1154,6 +1165,10 @@ public partial class MainViewModel : ObservableObject
 
         _playbackStream = stream;
         _player!.Play(stream, cancellationToken);
+        if (IsPaused)
+        {
+            _player.Pause();
+        }
     }
 
     private async void OnPlayerStreamEnded(object? sender, EventArgs e)
