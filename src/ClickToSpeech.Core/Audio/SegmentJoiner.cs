@@ -7,9 +7,7 @@ namespace ClickToSpeech.Core.Audio;
 public sealed class SegmentJoiner(string wavPath) : IDisposable
 {
     private WavFileWriter? writer;
-    private SpeechSegment? previous;
-    private int previousTrailingQuiet;
-    private int? previousSentencePause;
+    private SegmentEnd? previous;
 
     // The audio written so far, for progress.
     public TimeSpan Duration => writer?.Duration ?? TimeSpan.Zero;
@@ -21,11 +19,7 @@ public sealed class SegmentJoiner(string wavPath) : IDisposable
         int silence = 0;
         if (previous is not null)
         {
-            int target = segment.ContinuesParagraph && previousSentencePause is int sentencePause
-                ? sentencePause
-                : (int)Math.Round(JoinPauses.Target(previous, segment).TotalSeconds * writer.SampleRate);
-            int existingQuiet = previousTrailingQuiet + JoinPauses.LeadingQuietSamples(clip.Samples);
-            silence = Math.Max(0, target - existingQuiet);
+            silence = previous.SilenceBefore(segment, clip.Samples, writer.SampleRate);
             writer.WriteSilence(silence);
         }
 
@@ -33,9 +27,7 @@ public sealed class SegmentJoiner(string wavPath) : IDisposable
         var timing = new SegmentTiming(segment, writer.Duration, TimeSpan.FromSeconds(silence / (double)writer.SampleRate));
         writer.Write(audio, clip.SampleRate);
 
-        previous = segment;
-        previousTrailingQuiet = JoinPauses.TrailingQuietSamples(audio);
-        previousSentencePause = JoinPauses.SentencePauseSamples(audio, Segmenter.CountSentences(segment.Text));
+        previous = SegmentEnd.Of(segment, audio, writer.SampleRate);
         return timing;
     }
 
