@@ -130,14 +130,21 @@ public partial class MainViewModel : ObservableObject
 
     public bool CanPreview => SelectedVoice is not null && PreviewSegment() is not null;
 
-    [ObservableProperty]
-    private string? _errorMessage;
+    // The message bar's error row. The window shows it, and the window's own errors, itself.
+    public event EventHandler<string>? ErrorReported;
 
+    // The message bar's skipped row; empty closes it. Each report is a new list, so the same skips
+    // reported again still raise a change and reopen a row the user has closed.
     [ObservableProperty]
-    private bool _hasSkippedFiles;
+    private IReadOnlyList<SkippedItem> _skippedItems = [];
 
+    // Set once anything this session couldn't be read. An item skipped only as already added
+    // doesn't count: the user lost nothing by it.
+    private bool _hadUnreadableSkips;
+
+    // The documents' folder, which leads the window title.
     [ObservableProperty]
-    private string? _skippedFilesMessage;
+    private string? _folderPath;
 
     [ObservableProperty]
     private SortOrder _currentSortOrder = SortOrder.NameNatural;
@@ -187,10 +194,9 @@ public partial class MainViewModel : ObservableObject
 
     public bool HasUnsavedChanges => Documents.Any(item => item.HasText) && _changeVersion != _savedVersion;
 
-    public string? FolderPath { get; private set; }
-
-    private static bool IsSupported(string path) =>
-        DocumentReader.SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+    // Whether this session let the user down, which holds back the rating prompt (Bureau.Common
+    // RatingPrompt): a document that couldn't be read, or anything skipped other than a repeat.
+    public bool HasLoadProblems() => _hadUnreadableSkips || Documents.Any(item => item.HasError);
 
     // Enumerating both engines took 300 ms at M0, so it runs off the UI thread, after the window
     // is up. rememberedVoiceKey is VoiceKeys' form; without it, or once that voice is uninstalled,
@@ -208,17 +214,21 @@ public partial class MainViewModel : ObservableObject
             ?? Voices.FirstOrDefault();
     }
 
-    // The launch selection, from the shell extension or from paths typed on the command line.
+    // The launch selection, from the shell extension or from paths typed on the command line. Not
+    // expanded here: the shell extension has already opened any folder, and expanding off the UI
+    // thread would show the empty state for a moment first.
     public Task LoadFilesAsync(IReadOnlyList<string> filePaths, IReadOnlyList<string> skippedNames)
     {
         FolderPath = filePaths.Count > 0 ? Path.GetDirectoryName(filePaths[0]) : null;
         List<string> supported = filePaths
-            .Where(IsSupported)
+            .Where(DocumentSelection.IsSupported)
             .OrderBy(path => Path.GetFileName(path), NaturalSortComparer.Instance)
             .ToList();
-        SetSkippedFiles([.. skippedNames, .. filePaths.Except(supported).Select(path => Path.GetFileName(path))]);
+        List<SkippedItem> skipped = CantBeRead(
+            [.. skippedNames, .. filePaths.Where(path => !DocumentSelection.IsSupported(path)).Select(path => Path.GetFileName(path))]);
 
-        List<DocumentItem> added = AppendNew(supported);
+        List<DocumentItem> added = AppendNew(supported, skipped);
+        SetSkippedFiles(skipped);
         _undoStack.Clear();
 
         // Initial order is always natural; a remembered other choice is applied on top, which
@@ -234,18 +244,21 @@ public partial class MainViewModel : ObservableObject
         return ReadAllAsync(added);
     }
 
-    // From the Add button: appended after what is already there, as one undo step.
-    public Task AddFilesAsync(IReadOnlyList<string> filePaths)
+    // From the +, the empty state's button and a drop: appended after what is already there, as one
+    // undo step. Paths may be folders (DocumentSelection.Expand); skippedNames are dropped items that
+    // have no path on disk.
+    public async Task AddFilesAsync(IReadOnlyList<string> paths, IReadOnlyList<string> skippedNames)
     {
-        List<string> supported = filePaths.Where(IsSupported).ToList();
-        SetSkippedFiles(filePaths.Except(supported).Select(path => Path.GetFileName(path)).ToList());
-        if (supported.Count == 0)
+        DocumentSelection selection = await Task.Run(() => DocumentSelection.Expand(paths));
+        List<SkippedItem> skipped = CantBeRead([.. skippedNames, .. selection.SkippedNames]);
+        List<DocumentItem> added = AppendNew(selection.FilePaths, skipped);
+        SetSkippedFiles(skipped);
+        if (added.Count == 0)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        FolderPath ??= Path.GetDirectoryName(supported[0]);
-        List<DocumentItem> added = AppendNew(supported);
+        FolderPath ??= Path.GetDirectoryName(added[0].SourcePath);
         RefreshListState();
         SelectedDocument ??= added[0];
 
@@ -262,31 +275,40 @@ public partial class MainViewModel : ObservableObject
             RefreshListState();
         });
 
-        return ReadAllAsync(added);
+        await ReadAllAsync(added);
     }
 
     // Appended under _suppressCollectionTracking: each caller decides what the append means for undo.
-    private List<DocumentItem> AppendNew(IEnumerable<string> paths)
+    // A path already listed, or repeated within paths, goes to skipped instead. Compared ignoring
+    // case, as Windows does.
+    private List<DocumentItem> AppendNew(IEnumerable<string> paths, List<SkippedItem> skipped)
     {
-        List<DocumentItem> added = paths.Select(path => new DocumentItem(path)).ToList();
+        var listed = new HashSet<string>(Documents.Select(item => item.SourcePath), StringComparer.OrdinalIgnoreCase);
+        var added = new List<DocumentItem>();
         _suppressCollectionTracking = true;
-        foreach (DocumentItem item in added)
+        foreach (string path in paths)
         {
+            if (!listed.Add(path))
+            {
+                skipped.Add(new SkippedItem(Path.GetFileName(path), SkipReason.AlreadyAdded));
+                continue;
+            }
+
+            var item = new DocumentItem(path);
             Documents.Add(item);
+            added.Add(item);
         }
         _suppressCollectionTracking = false;
         return added;
     }
 
-    private void SetSkippedFiles(IReadOnlyList<string> skippedNames)
+    private static List<SkippedItem> CantBeRead(IEnumerable<string> names) =>
+        names.Select(name => new SkippedItem(name, SkipReason.CantBeRead)).ToList();
+
+    private void SetSkippedFiles(List<SkippedItem> skipped)
     {
-        // Cycled through false so the InfoBar reopens after the user has closed it: its IsOpen
-        // binding is one-way, so re-asserting an already-true HasSkippedFiles would raise no change.
-        HasSkippedFiles = false;
-        SkippedFilesMessage = skippedNames.Count > 0
-            ? string.Format(AppStrings.Get("SkippedFilesFormat"), skippedNames.Count, string.Join(", ", skippedNames))
-            : null;
-        HasSkippedFiles = SkippedFilesMessage is not null;
+        _hadUnreadableSkips |= skipped.Any(item => item.Reason != SkipReason.AlreadyAdded);
+        SkippedItems = skipped;
     }
 
     private Task ReadAllAsync(IEnumerable<DocumentItem> items) => Task.WhenAll(items.Select(ReadAsync));
@@ -866,7 +888,7 @@ public partial class MainViewModel : ObservableObject
             IsSaving = false;
             if (unreadableNames.Count > 0)
             {
-                SetSkippedFiles(unreadableNames);
+                SetSkippedFiles(CantBeRead(unreadableNames));
             }
         }
 
@@ -969,7 +991,7 @@ public partial class MainViewModel : ObservableObject
             // The engine failing on one voice (a broken third-party install, say) must not end the
             // session; the user can pick another voice.
             AppLog.LogError("TogglePreviewAsync", ex);
-            ErrorMessage = string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name);
+            ErrorReported?.Invoke(this, string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name));
 
             // The rest of the paragraph can fail while the first sentence plays; a newer preview
             // started since then is left alone.

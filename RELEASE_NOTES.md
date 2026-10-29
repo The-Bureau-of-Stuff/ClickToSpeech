@@ -3,6 +3,14 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.14 — unreleased
+
+### Improvements
+
+- Drag documents or a folder from File Explorer onto the window to add them; a folder adds the documents directly inside it, as the right-click menu does. The round + at the bottom of the document list replaces the Add button.
+- A document that is already in the list isn't added again, and the message says so ("already added: report.docx").
+- Saved, skipped and error messages now appear in one bar at the bottom of the window, with Open and Show in folder after a save.
+
 ## 0.7.11 — unreleased
 
 ### Improvements

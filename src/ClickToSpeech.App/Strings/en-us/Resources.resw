@@ -25,9 +25,6 @@
   <data name="SaveButton.Content" xml:space="preserve"><value>Save&#8230;</value></data>
   <data name="SaveButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Save as audio</value></data>
   <data name="SaveButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Save as audio</value></data>
-  <data name="AddDocumentsButton.Content" xml:space="preserve"><value>Add&#8230;</value></data>
-  <data name="AddDocumentsButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add more documents</value></data>
-  <data name="AddDocumentsButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add documents</value></data>
   <data name="UndoButton.Content" xml:space="preserve"><value>Undo</value></data>
   <data name="UndoButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Undo the last change</value></data>
   <data name="UndoButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Undo</value></data>
@@ -67,6 +64,8 @@
   <data name="DocumentsListView.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Documents, in reading order</value></data>
   <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Remove from the list</value></data>
   <data name="RemoveDocumentButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Remove from the list</value></data>
+  <data name="AddDocumentsPlusButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Add documents</value></data>
+  <data name="AddDocumentsPlusButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Add documents</value></data>
   <data name="DocumentFormatPdf" xml:space="preserve"><value>PDF</value></data>
   <data name="DocumentFormatWord" xml:space="preserve"><value>Word</value></data>
   <data name="DocumentFormatText" xml:space="preserve"><value>Text</value></data>
@@ -143,18 +142,37 @@
   <data name="TextHeaderLabel.Text" xml:space="preserve"><value>TEXT</value></data>
   <data name="PreviewScrollViewer.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Text that will be read aloud</value></data>
 
-  <!-- Floating bottom stack -->
-  <data name="SkippedFilesInfoBar.Title" xml:space="preserve"><value>Some items were skipped</value></data>
-  <data name="SkippedFilesFormat" xml:space="preserve">
-    <value>{0} item(s) skipped: {1}</value>
-    <comment>{0} = count, {1} = comma-separated file names</comment>
+  <!-- Message bar rows: no titles, so each is a whole message on its own -->
+  <data name="SkippedOneFormat" xml:space="preserve">
+    <value>Skipped {0}</value>
+    <comment>One item skipped. {0} = its file or folder name</comment>
   </data>
-  <data name="SaveDoneTitle" xml:space="preserve"><value>Saved</value></data>
-  <data name="SaveDoneFilesFormat" xml:space="preserve"><value>{0} files</value></data>
-  <data name="SaveStoppedTitle" xml:space="preserve"><value>Stopped</value></data>
-  <data name="SaveStoppedFormat" xml:space="preserve"><value>{0} of {1} files were saved.</value></data>
-  <data name="OpenSavedFileButton.Content" xml:space="preserve"><value>Open</value></data>
-  <data name="ShowInFolderButton.Content" xml:space="preserve"><value>Show in folder</value></data>
+  <data name="SkippedAlreadyAddedOneFormat" xml:space="preserve">
+    <value>Skipped {0}: already added</value>
+    <comment>One item skipped because it is already in the list. {0} = its file name</comment>
+  </data>
+  <data name="SkippedManyFormat" xml:space="preserve">
+    <value>{0} files skipped: {1}</value>
+    <comment>Two or more. {0} = count, {1} = comma-separated names, each a name or SkippedAlreadyAddedItemFormat</comment>
+  </data>
+  <data name="SkippedAlreadyAddedItemFormat" xml:space="preserve">
+    <value>already added: {0}</value>
+    <comment>One entry in SkippedManyFormat's list, for a file already in the list. {0} = its file name</comment>
+  </data>
+  <data name="SaveDoneFileFormat" xml:space="preserve">
+    <value>Saved {0}</value>
+    <comment>{0} = the saved file's name</comment>
+  </data>
+  <data name="SaveDoneFilesFormat" xml:space="preserve">
+    <value>Saved {0} files</value>
+    <comment>{0} = number of files, two or more</comment>
+  </data>
+  <data name="SaveStoppedFormat" xml:space="preserve">
+    <value>Stopped. {0} of {1} files were saved.</value>
+    <comment>{0} = files saved, {1} = files the save would have made</comment>
+  </data>
+  <data name="OpenSavedFileLabel" xml:space="preserve"><value>Open</value></data>
+  <data name="ShowInFolderLabel" xml:space="preserve"><value>Show in folder</value></data>
   <data name="SaveFailedFormat" xml:space="preserve"><value>The audio couldn't be saved. {0}</value></data>
 
   <!-- Options panel (spec §4.5) -->

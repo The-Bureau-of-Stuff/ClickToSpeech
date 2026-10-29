@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bureau.Common;
+using Bureau.Common.Messages;
 using ClickToSpeech.App.Diagnostics;
 using ClickToSpeech.App.State;
 using ClickToSpeech.App.ViewModels;
@@ -13,6 +14,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.ApplicationModel.Resources;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
@@ -24,6 +26,11 @@ public sealed partial class MainWindow : Window
 {
     private static readonly ResourceLoader ResourceLoader = new();
 
+    // One message bar row per kind: a second error replaces the first rather than piling up.
+    private const string SkippedMessageKey = "skipped";
+    private const string SavedMessageKey = "saved";
+    private const string ErrorMessageKey = "error";
+
     private readonly SpeechEngines _engines = new();
 
     private bool _optionsExpanded;
@@ -31,7 +38,6 @@ public sealed partial class MainWindow : Window
     // Set from the moment Save is pressed, picker included, so Enter can't start a second save.
     private Task<bool>? _saveTask;
     private CancellationTokenSource? _saveCancellation;
-    private IReadOnlyList<string> _savedPaths = [];
 
     // Set once the user has answered a close prompt, so the Close() that follows isn't asked again.
     private bool _closeConfirmed;
@@ -47,9 +53,26 @@ public sealed partial class MainWindow : Window
         DocumentsListView.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(DocumentsListView_KeyDown), true);
         RootGrid.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(RootGrid_KeyDown), true);
 
-        // Another document's text starts at its beginning, not at the last one's scroll offset.
+        // Handled events too: the ListView handles drags over itself for its own reordering, and
+        // refused files dragged from Explorer onto it.
+        RootGrid.AddHandler(UIElement.DragOverEvent, new DragEventHandler(RootGrid_DragOver), true);
+        RootGrid.AddHandler(UIElement.DropEvent, new DragEventHandler(RootGrid_Drop), true);
+
+        ViewModel.ErrorReported += (_, message) => ShowError(message);
         ViewModel.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(MainViewModel.SkippedItems))
+            {
+                ShowSkipped(ViewModel.SkippedItems);
+            }
+
+            // A window opened empty takes its title from the first documents added to it.
+            if (args.PropertyName == nameof(MainViewModel.FolderPath))
+            {
+                Title = FormatWindowTitle(ViewModel.FolderPath);
+            }
+
+            // Another document's text starts at its beginning, not at the last one's scroll offset.
             if (args.PropertyName == nameof(MainViewModel.SelectedDocument))
             {
                 PreviewScrollViewer.ChangeView(null, 0, null, disableAnimation: true);
@@ -113,7 +136,20 @@ public sealed partial class MainWindow : Window
 
     public MainViewModel ViewModel { get; }
 
-    public void ShowError(string message) => ViewModel.ErrorMessage = message;
+    public void ShowError(string message) => Messages.Show(ErrorMessageKey, MessageSeverity.Error, message);
+
+    private void ShowSkipped(IReadOnlyList<SkippedItem> items)
+    {
+        string? text = SkippedMessage.Format(items, ResourceLoader.GetString);
+        if (text is null)
+        {
+            Messages.Close(SkippedMessageKey);
+        }
+        else
+        {
+            Messages.Show(SkippedMessageKey, MessageSeverity.Warning, text);
+        }
+    }
 
     private AppSettingsData CurrentSettings() =>
         new(
@@ -179,11 +215,11 @@ public sealed partial class MainWindow : Window
 
     // Only a save the user asked for directly, never the save-then-close path, where a Store dialog
     // would hold the closing window open. And only a clean one: a document that couldn't be read
-    // or a file skipped at launch means this session let the user down, and the Store prompt must
-    // never reach them then (Bureau.Common RatingPrompt).
+    // or a file skipped means this session let the user down, and the Store prompt must never reach
+    // them then (MainViewModel.HasLoadProblems).
     private async Task SaveThenOfferRatingAsync()
     {
-        bool hadProblems = ViewModel.HasSkippedFiles || ViewModel.Documents.Any(item => item.HasError);
+        bool hadProblems = ViewModel.HasLoadProblems();
         if (await SaveAsync() && !hadProblems)
         {
             await RatingPrompt.RequestOnceAsync(this);
@@ -219,8 +255,8 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        SaveSuccessInfoBar.IsOpen = false;
-        ViewModel.ErrorMessage = null;
+        Messages.Close(SavedMessageKey);
+        Messages.Close(ErrorMessageKey);
         using var cancellation = new CancellationTokenSource();
         _saveCancellation = cancellation;
         SaveResult result;
@@ -238,7 +274,7 @@ public sealed partial class MainWindow : Window
         if (result.Failure is not null && !result.WasCancelled)
         {
             AppLog.LogError("SaveAsync", result.Failure);
-            ViewModel.ErrorMessage = string.Format(ResourceLoader.GetString("SaveFailedFormat"), result.Failure.Message);
+            ShowError(string.Format(ResourceLoader.GetString("SaveFailedFormat"), result.Failure.Message));
         }
 
         if (result.SavedPaths.Count == 0)
@@ -314,37 +350,33 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // "Saved", or "Stopped" when a save of several files ended early with some of them written.
+    // Only called with at least one file saved.
     private void ShowSaved(SaveResult result)
     {
-        _savedPaths = result.SavedPaths;
+        string firstPath = result.SavedPaths[0];
         bool complete = result.Failure is null;
-        SaveSuccessInfoBar.Title = ResourceLoader.GetString(complete ? "SaveDoneTitle" : "SaveStoppedTitle");
-        SaveSuccessInfoBar.Severity = complete ? InfoBarSeverity.Success : InfoBarSeverity.Informational;
-        SaveSuccessInfoBar.Message = complete
-            ? result.FileCount == 1
-                ? Path.GetFileName(result.SavedPaths[0])
-                : string.Format(ResourceLoader.GetString("SaveDoneFilesFormat"), result.FileCount)
-            : string.Format(ResourceLoader.GetString("SaveStoppedFormat"), result.SavedPaths.Count, result.FileCount);
+        string text = !complete
+            ? string.Format(ResourceLoader.GetString("SaveStoppedFormat"), result.SavedPaths.Count, result.FileCount)
+            : result.FileCount == 1
+                ? string.Format(ResourceLoader.GetString("SaveDoneFileFormat"), Path.GetFileName(firstPath))
+                : string.Format(ResourceLoader.GetString("SaveDoneFilesFormat"), result.FileCount);
+
+        var showInFolder = new MessageAction(
+            ResourceLoader.GetString("ShowInFolderLabel"),
+            () => Process.Start("explorer.exe", $"/select,\"{firstPath}\""));
 
         // Open plays one file; for several, Show in folder is the way in.
-        OpenSavedFileButton.Visibility = result.SavedPaths.Count == 1 ? Visibility.Visible : Visibility.Collapsed;
-        SaveSuccessInfoBar.IsOpen = true;
-    }
-
-    private void OpenSavedFile_Click(object sender, RoutedEventArgs e)
-    {
-        if (_savedPaths.Count > 0)
-        {
-            Process.Start(new ProcessStartInfo(_savedPaths[0]) { UseShellExecute = true });
-        }
-    }
-
-    private void ShowSavedFileInFolder_Click(object sender, RoutedEventArgs e)
-    {
-        if (_savedPaths.Count > 0)
-        {
-            Process.Start("explorer.exe", $"/select,\"{_savedPaths[0]}\"");
-        }
+        MessageAction[] actions = result.SavedPaths.Count == 1
+            ?
+            [
+                new MessageAction(
+                    ResourceLoader.GetString("OpenSavedFileLabel"),
+                    () => Process.Start(new ProcessStartInfo(firstPath) { UseShellExecute = true })),
+                showInFolder,
+            ]
+            : [showInFolder];
+        Messages.Show(SavedMessageKey, complete ? MessageSeverity.Success : MessageSeverity.Info, text, actions);
     }
 
     private async void AppWindow_Closing(
@@ -424,15 +456,42 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // A window opened empty takes its title from the first documents added to it.
-        bool hadFolder = ViewModel.FolderPath is not null;
-        Task adding = ViewModel.AddFilesAsync(files.Select(file => file.Path).ToList());
-        if (!hadFolder)
+        await ViewModel.AddFilesAsync(files.Select(file => file.Path).ToList(), []);
+    }
+
+    // Only drags carrying files: the list's own reorder carries none, and keeps its own handling.
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
         {
-            Title = FormatWindowTitle(ViewModel.FolderPath);
+            e.AcceptedOperation = DataPackageOperation.Copy;
+        }
+    }
+
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
         }
 
-        await adding;
+        e.Handled = true;
+        IReadOnlyList<IStorageItem> items;
+        DragOperationDeferral deferral = e.GetDeferral();
+        try
+        {
+            items = await e.DataView.GetStorageItemsAsync();
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+
+        // An item with no path on disk (a file inside a zip, a phone's photo) can't be read, so it
+        // is reported by its name.
+        await ViewModel.AddFilesAsync(
+            items.Where(item => !string.IsNullOrEmpty(item.Path)).Select(item => item.Path).ToList(),
+            items.Where(item => string.IsNullOrEmpty(item.Path)).Select(item => item.Name).ToList());
     }
 
     private void UndoButton_Click(object sender, RoutedEventArgs e) => ViewModel.Undo();

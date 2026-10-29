@@ -23,8 +23,8 @@ public sealed class MainViewModelReadTests : IDisposable
     public void RemoveThenUndo_BeforeTheReadHasStopped_ReadsTheDocument() => SingleThreadContext.Run(async () =>
     {
         var viewModel = new MainViewModel(null!, null!);
-        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()]);
-        DocumentItem item = Assert.Single(viewModel.Documents);
+        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()], []);
+        DocumentItem item = await ListedAsync(viewModel);
 
         viewModel.RemoveSelected([item]);
         viewModel.Undo();
@@ -39,8 +39,8 @@ public sealed class MainViewModelReadTests : IDisposable
     public void RemoveThenUndo_AfterTheReadHasStopped_ReadsTheDocument() => SingleThreadContext.Run(async () =>
     {
         var viewModel = new MainViewModel(null!, null!);
-        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()]);
-        DocumentItem item = Assert.Single(viewModel.Documents);
+        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()], []);
+        DocumentItem item = await ListedAsync(viewModel);
 
         viewModel.RemoveSelected([item]);
         await adding;
@@ -56,8 +56,8 @@ public sealed class MainViewModelReadTests : IDisposable
     public void ShutDown_StopsTheReadForGood() => SingleThreadContext.Run(async () =>
     {
         var viewModel = new MainViewModel(null!, null!);
-        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()]);
-        DocumentItem item = Assert.Single(viewModel.Documents);
+        Task adding = viewModel.AddFilesAsync([await WriteTwoPageScanAsync()], []);
+        DocumentItem item = await ListedAsync(viewModel);
 
         viewModel.ShutDown();
         await adding;
@@ -70,6 +70,14 @@ public sealed class MainViewModelReadTests : IDisposable
     {
         byte[] page = await ScannedPdfFixture.RenderPngAsync(scans.WriteTypeset(Lines));
         return scans.WriteScan(page, page);
+    }
+
+    // The add looks at the disk off the UI thread (folders are expanded), so the row appears a moment
+    // after the add starts; the read starts with it.
+    private static async Task<DocumentItem> ListedAsync(MainViewModel viewModel)
+    {
+        await WaitUntilAsync(() => viewModel.Documents.Count > 0);
+        return Assert.Single(viewModel.Documents);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

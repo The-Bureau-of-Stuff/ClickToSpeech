@@ -5,11 +5,14 @@
     xmlns:vm="using:ClickToSpeech.App.ViewModels"
     xmlns:converters="using:ClickToSpeech.App.Converters"
     xmlns:documents="using:ClickToSpeech.Core.Documents"
-    xmlns:about="using:Bureau.Common.About">
+    xmlns:about="using:Bureau.Common.About"
+    xmlns:messages="using:Bureau.Common.Messages">
 
     <!-- The family window shell (Bureau.Common app-conventions.md → Window layout). Spec §2: a
          list with a text preview, not the siblings' photo grid. -->
-    <Grid x:Name="RootGrid" Background="{ThemeResource AppCanvasBackgroundBrush}">
+    <!-- AllowDrop: documents and folders dragged from Explorer anywhere onto the window are added
+         (RootGrid_DragOver and RootGrid_Drop, attached in code to see the list's handled drags). -->
+    <Grid x:Name="RootGrid" Background="{ThemeResource AppCanvasBackgroundBrush}" AllowDrop="True">
         <Grid.Resources>
             <converters:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
             <converters:BlockTemplateSelector x:Key="BlockTemplate">
@@ -51,11 +54,6 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <Button
-                    x:Uid="AddDocumentsButton"
-                    Click="AddDocumentsButton_Click"
-                    Background="{ThemeResource AppToolbarButtonBackgroundBrush}"
-                    BorderBrush="{ThemeResource AppToolbarButtonBorderBrush}"/>
                 <Button
                     x:Uid="UndoButton"
                     Click="UndoButton_Click"
@@ -244,10 +242,12 @@
                         <Rectangle Grid.Column="1" Height="1" Fill="{ThemeResource AppPanelBorderBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                     </Grid>
 
+                    <!-- The bottom padding lets the last row scroll clear of the +. -->
                     <ListView
                         x:Name="DocumentsListView"
                         x:Uid="DocumentsListView"
                         Grid.Row="1"
+                        Padding="0,0,0,64"
                         ItemsSource="{x:Bind ViewModel.Documents}"
                         SelectionMode="Extended"
                         CanReorderItems="True"
@@ -334,6 +334,17 @@
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+
+                    <!-- Hidden with the list on the empty state, which has its own button. Declared
+                         before the message bar, which it rises above (app-conventions.md → Add button). -->
+                    <messages:AddButton
+                        x:Uid="AddDocumentsPlusButton"
+                        Grid.Row="1"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,12,8"
+                        KeepAbove="{x:Bind Messages}"
+                        Click="AddDocumentsButton_Click"/>
                 </Grid>
 
                 <Grid Grid.Column="1">
@@ -501,40 +512,10 @@
                 </Grid>
             </Grid>
 
-            <!-- Floating, not row-based: an Auto row here would shift the content when a bar opens
-                 or an error appears, while the user is looking at it. -->
-            <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Margin="12,8" Spacing="8">
-                <InfoBar
-                    x:Name="SkippedFilesInfoBar"
-                    x:Uid="SkippedFilesInfoBar"
-                    Severity="Warning"
-                    IsOpen="{x:Bind ViewModel.HasSkippedFiles, Mode=OneWay}"
-                    Message="{x:Bind ViewModel.SkippedFilesMessage, Mode=OneWay}"
-                    IsClosable="True"/>
-
-                <!-- Title and severity are set in code: "Saved", or "Stopped" when a save of
-                     several files ended early with some of them written. -->
-                <InfoBar
-                    x:Name="SaveSuccessInfoBar"
-                    Severity="Success"
-                    IsOpen="False"
-                    IsClosable="True">
-                    <InfoBar.Content>
-                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-                            <Button x:Name="OpenSavedFileButton" x:Uid="OpenSavedFileButton" Click="OpenSavedFile_Click"/>
-                            <Button x:Uid="ShowInFolderButton" Click="ShowSavedFileInFolder_Click"/>
-                        </StackPanel>
-                    </InfoBar.Content>
-                </InfoBar>
-
-                <!-- Classic {Binding} for the visibility: x:Bind with a Converter doesn't compile
-                     when the code-behind root is a Window (lessons.md → WinUI controls). -->
-                <TextBlock
-                    Foreground="{ThemeResource SystemFillColorCriticalBrush}"
-                    Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}"
-                    Visibility="{Binding ErrorMessage, Converter={StaticResource BoolToVisibility}}"
-                    TextWrapping="Wrap"/>
-            </StackPanel>
+            <!-- The shared message bar (app-conventions.md → Message bar): skipped items, saved or
+                 stopped, and errors, one row each (the *MessageKey constants). Floating, not row-based, so
+                 the content never shifts when a row appears. -->
+            <messages:MessageBar x:Name="Messages" VerticalAlignment="Bottom" Margin="12,8"/>
         </Grid>
 
         <!-- Shared Bureau.Common dialog: version, cross-promotion and diagnostics come from there;
