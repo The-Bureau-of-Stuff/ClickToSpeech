@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Runtime.InteropServices.WindowsRuntime;
 using ClickToSpeech.App.Diagnostics;
+using ClickToSpeech.App.Playback;
 using ClickToSpeech.App.State;
 using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Documents;
@@ -9,9 +9,6 @@ using ClickToSpeech.Core.Synthesis;
 using ClickToSpeech.Core.Voices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.UI.Dispatching;
-using Windows.Media.Core;
-using Windows.Media.MediaProperties;
-using Windows.Media.Playback;
 
 namespace ClickToSpeech.App.ViewModels;
 
@@ -56,18 +53,43 @@ public partial class MainViewModel : ObservableObject
     private int _estimateGeneration;
     private DispatcherQueueTimer? _estimateDebounceTimer;
 
-    private MediaPlayer? _previewPlayer;
-    private CancellationTokenSource? _previewCancellation;
+    // Read aloud. Each Play, next and previous is a new SpeechPlayback, which keeps no position of
+    // its own to move; _playbackStream is the stream the player is on, which says what is heard.
+    private readonly Func<IPlaybackPlayer> _createPlayer;
+    private IPlaybackPlayer? _player;
+    private SpeechPlayback? _playback;
+    private PlaybackStream? _playbackStream;
+    private CancellationTokenSource? _playbackCancellation;
+    private DocumentItem? _playingDocument;
+
+    // The block TimeRemaining was last worked out from: it is shown to the minute, so once per
+    // paragraph is enough. The timing it uses is the one the estimates last applied.
+    private int? _remainingFromBlock;
+    private VoiceTiming? _appliedTiming;
 
     // For the close prompt (spec §0.3): every change to the list bumps _changeVersion, and a save
     // that writes every file records the version it saved. Ported from ClickTo: PDF.
     private int _changeVersion;
     private int _savedVersion;
 
+    private readonly Func<Voice, IVoiceProvider> _providerFor;
+
     public MainViewModel(DispatcherQueue dispatcherQueue, SpeechEngines engines)
+        : this(dispatcherQueue, engines, voice => engines.ProviderFor(voice), () => new MediaPlaybackPlayer(dispatcherQueue))
+    {
+    }
+
+    // The tests' way in: fake voices, and a player that needs no speakers.
+    internal MainViewModel(
+        DispatcherQueue dispatcherQueue,
+        SpeechEngines engines,
+        Func<Voice, IVoiceProvider> providerFor,
+        Func<IPlaybackPlayer> createPlayer)
     {
         _dispatcherQueue = dispatcherQueue;
         _engines = engines;
+        _providerFor = providerFor;
+        _createPlayer = createPlayer;
         Documents.CollectionChanged += OnDocumentsCollectionChanged;
     }
 
@@ -77,21 +99,29 @@ public partial class MainViewModel : ObservableObject
     private IReadOnlyList<VoiceOption> _voices = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPreview))]
+    [NotifyPropertyChangedFor(nameof(CanPlay))]
     private DocumentItem? _selectedDocument;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPreview))]
+    [NotifyPropertyChangedFor(nameof(CanPlay))]
     [NotifyPropertyChangedFor(nameof(CanSave))]
     private VoiceOption? _selectedVoice;
 
-    partial void OnSelectedVoiceChanged(VoiceOption? value) => _ = RefreshEstimatesAsync();
+    partial void OnSelectedVoiceChanged(VoiceOption? value)
+    {
+        ChangePlayingVoice();
+        _ = RefreshEstimatesAsync();
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RateText))]
     private double _rate = 1.0;
 
-    partial void OnRateChanged(double value) => ScheduleEstimateRefresh();
+    partial void OnRateChanged(double value)
+    {
+        ChangePlayingVoice();
+        ScheduleEstimateRefresh();
+    }
 
     public string RateText => string.Format(AppStrings.Get("RateValueFormat"), Rate);
 
@@ -99,6 +129,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PitchText))]
     private double _pitchStep;
+
+    partial void OnPitchStepChanged(double value) => ChangePlayingVoice();
 
     public VoicePitch Pitch
     {
@@ -118,17 +150,39 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SummaryText))]
     private bool _isEstimating;
 
+    // Set from Play until Stop or the end, paused included.
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewButtonText))]
-    [NotifyPropertyChangedFor(nameof(PreviewButtonGlyph))]
-    private bool _isPreviewing;
+    [NotifyPropertyChangedFor(nameof(CanPlay))]
+    [NotifyPropertyChangedFor(nameof(IsHeard))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonText))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
+    private bool _isPlaying;
 
-    public string PreviewButtonText => AppStrings.Get(IsPreviewing ? "PreviewStopText" : "PreviewPlayText");
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHeard))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonText))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
+    private bool _isPaused;
 
-    // Segoe Fluent Icons: Stop while it plays, Play otherwise.
-    public string PreviewButtonGlyph => IsPreviewing ? "\uE71A" : "\uE768";
+    // Playing and not paused: the Play button is Pause then.
+    public bool IsHeard => IsPlaying && !IsPaused;
 
-    public bool CanPreview => SelectedVoice is not null && PreviewSegment() is not null;
+    public string PlayButtonText => AppStrings.Get(IsHeard ? "PauseText" : "PlayText");
+
+    // Segoe Fluent Icons: Pause while it is heard, Play otherwise.
+    public string PlayButtonGlyph => IsHeard ? "\uE769" : "\uE768";
+
+    public bool CanPlay => IsPlaying || (SelectedVoice is not null && DocumentToPlay() is not null);
+
+    // What is left of the document playing, from the paragraph heard; null when nothing plays or the
+    // voice isn't timed yet.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TimeRemainingText))]
+    private TimeSpan? _timeRemaining;
+
+    public string TimeRemainingText => TimeRemaining is TimeSpan remaining
+        ? string.Format(AppStrings.Get("TimeRemainingFormat"), EstimateText.Format(remaining))
+        : "";
 
     // The message bar's error row. The window shows it, and the window's own errors, itself.
     public event EventHandler<string>? ErrorReported;
@@ -361,7 +415,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        OnPropertyChanged(nameof(CanPreview));
+        OnPropertyChanged(nameof(CanPlay));
         OnPropertyChanged(nameof(CanSave));
         await RefreshEstimatesAsync();
     }
@@ -636,7 +690,7 @@ public partial class MainViewModel : ObservableObject
         ShowEmptyState = Documents.Count == 0;
         _changeVersion++;
 
-        OnPropertyChanged(nameof(CanPreview));
+        OnPropertyChanged(nameof(CanPlay));
         OnPropertyChanged(nameof(CanSave));
         UpdateSummary();
     }
@@ -707,7 +761,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (!_isShutDown)
         {
-            // A voice that fails to speak shows no estimate rather than a wrong one; the preview
+            // A voice that fails to speak shows no estimate rather than a wrong one; playing
             // reports the failure if the user tries it.
             AppLog.LogError("RefreshEstimatesAsync", ex);
         }
@@ -753,7 +807,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task<VoiceTiming> MeasureAsync(Voice voice, double rate, string sample)
     {
-        SpokenClip clip = await _engines.ProviderFor(voice).SynthesizeSsmlAsync(
+        SpokenClip clip = await _providerFor(voice).SynthesizeSsmlAsync(
             voice, Ssml.ForText(sample, voice.Language), rate, CancellationToken.None);
         return VoiceTiming.Measure(clip.Audio, sample.Length);
     }
@@ -768,6 +822,12 @@ public partial class MainViewModel : ObservableObject
         }
 
         UpdateSummary();
+        _appliedTiming = timing;
+        if (_remainingFromBlock is int block)
+        {
+            _remainingFromBlock = null;
+            ShowTimeRemaining(block);
+        }
     }
 
     // The documents a save converts, in list order. Error rows are left out, and reported as
@@ -834,10 +894,15 @@ public partial class MainViewModel : ObservableObject
     private async Task<SaveResult> ConvertFilesAsync(
         IReadOnlyList<PlannedFile> files, CancellationToken cancellationToken)
     {
+        // Calls are serialised per engine (spec §4.4), so playing on would stall the look-ahead, and
+        // Save is never disabled for playback (Gavin 2026-10-29). Here rather than at the Save button,
+        // so a picker cancelled leaves playback going.
+        StopPlayback();
+
         Voice voice = SelectedVoice!.Voice;
         var settings = new VoiceSettings(Rate, Pitch);
         AudioEncoding encoding = Encoding;
-        IVoiceProvider provider = _engines.ProviderFor(voice);
+        IVoiceProvider provider = _providerFor(voice);
         int changeVersion = _changeVersion;
         int segmentCount = files.Sum(file => file.Segments.Count);
         List<string> unreadableNames = Documents.Where(item => item.HasError).Select(item => item.FileName).ToList();
@@ -937,50 +1002,108 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // Spec §4.5: the first paragraph of the selected document, or of the first one with text.
-    private SpeechSegment? PreviewSegment()
+    // The selected document, or the first one with text. Carrying on down the list is a later task.
+    private DocumentItem? DocumentToPlay() =>
+        SelectedDocument is { HasText: true } ? SelectedDocument : Documents.FirstOrDefault(item => item.HasText);
+
+    // Play starts from the document's first paragraph; while playing it pauses, and paused it resumes
+    // (Gavin 2026-10-29: Pause is the resume, Stop means stop).
+    public async Task PlayOrPauseAsync()
     {
-        DocumentItem? source = SelectedDocument is { HasText: true }
-            ? SelectedDocument
-            : Documents.FirstOrDefault(item => item.HasText);
-        return source?.Segments.FirstOrDefault(segment => segment.Kind == BlockKind.Paragraph)
-            ?? source?.Segments.FirstOrDefault();
+        if (IsPlaying)
+        {
+            if (IsPaused)
+            {
+                _player!.Resume();
+            }
+            else
+            {
+                _player!.Pause();
+            }
+
+            IsPaused = !IsPaused;
+            return;
+        }
+
+        if (DocumentToPlay() is DocumentItem document)
+        {
+            await PlayFromAsync(document, 0);
+        }
     }
 
-    // Preview must start within 800 ms (spec §5). It plays as soon as the first sentence is
-    // synthesised, and the rest of the paragraph streams in behind it (SpeechPreview): synthesising
-    // the whole paragraph first took 919 ms for RHVoice Bdl on 0.7.11.
-    public async Task TogglePreviewAsync()
+    // Stops synthesis as well as the sound (Gavin 2026-10-29).
+    public void StopPlayback()
     {
-        if (IsPreviewing)
+        _playbackCancellation?.Cancel();
+        _playbackCancellation = null;
+        _playback = null;
+        _playbackStream = null;
+        _playingDocument = null;
+        _player?.Stop();
+        IsPlaying = false;
+        IsPaused = false;
+        _remainingFromBlock = null;
+        TimeRemaining = null;
+    }
+
+    public Task NextParagraphAsync() => SkipParagraphsAsync(1);
+
+    public Task PreviousParagraphAsync() => SkipParagraphsAsync(-1);
+
+    // From the paragraph heard, which the engine's reader can be a little ahead of. Past the last
+    // paragraph is the next document's first, a later task, so Next there does nothing yet.
+    private async Task SkipParagraphsAsync(int delta)
+    {
+        if (_playingDocument is not DocumentItem document || HeardParagraph() is not PlaybackParagraph heard)
         {
-            StopPreview();
             return;
         }
 
-        SpeechSegment? segment = PreviewSegment();
-        if (SelectedVoice?.Voice is not Voice voice || segment is null)
+        int block = heard.Block + delta;
+        if (block < document.Blocks.Count)
+        {
+            await PlayFromAsync(document, Math.Max(block, 0));
+        }
+    }
+
+    // Null until the first stream is playing.
+    private PlaybackParagraph? HeardParagraph() =>
+        _playbackStream is PlaybackStream stream && _player is not null ? stream.ParagraphAt(_player.SamplePosition) : null;
+
+    // First audio within 800 ms (spec §5): SpeechPlayback starts on the paragraph's first sentence
+    // alone. Faults are reported as they happen; the audio already made still plays to the end.
+    private async Task PlayFromAsync(DocumentItem document, int block)
+    {
+        if (SelectedVoice?.Voice is not Voice voice)
         {
             return;
         }
 
-        IsPreviewing = true;
+        StopPlayback();
         var cancellation = new CancellationTokenSource();
-        _previewCancellation = cancellation;
+        _playbackCancellation = cancellation;
+        SpeechPlayback playback = SpeechPlayback.Start(
+            [document.Blocks], new PlaybackParagraph(0, block), _providerFor, voice, new VoiceSettings(Rate, Pitch),
+            cancellation.Token);
+        _playback = playback;
+        _playingDocument = document;
+        IsPlaying = true;
+        ShowTimeRemaining(block);
+        if (_player is null)
+        {
+            _player = _createPlayer();
+            _player.StreamEnded += OnPlayerStreamEnded;
+            _player.PositionChanged += OnPlayerPositionChanged;
+        }
+
         try
         {
-            SpeechPreview preview = await SpeechPreview.StartAsync(
-                _engines.ProviderFor(voice), voice, segment, new VoiceSettings(Rate, Pitch), cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-
-            _previewPlayer ??= CreatePreviewPlayer();
-            _previewPlayer.Source = MediaSource.CreateFromMediaStreamSource(PreviewStream(preview, cancellation.Token));
-            _previewPlayer.Play();
-            await preview.Rest;
+            await PlayNextStreamAsync(playback, cancellation.Token);
+            await playback.Completion;
         }
         catch (OperationCanceledException)
         {
-            // Stopped; StopPreview has already reset the button.
+            // Stopped, or replaced by next or previous.
         }
         catch (Exception) when (_isShutDown)
         {
@@ -989,105 +1112,99 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             // The engine failing on one voice (a broken third-party install, say) must not end the
-            // session; the user can pick another voice.
-            AppLog.LogError("TogglePreviewAsync", ex);
+            // session; the user can pick another voice. The message bar errors are a later task.
+            AppLog.LogError("PlayFromAsync", ex);
             ErrorReported?.Invoke(this, string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name));
-
-            // The rest of the paragraph can fail while the first sentence plays; a newer preview
-            // started since then is left alone.
-            if (_previewCancellation == cancellation)
-            {
-                StopPreview();
-            }
         }
     }
 
-    // Hands the preview's samples to the player as they arrive, a tenth of a second at a time. If
-    // the player catches up with synthesis, the request waits for more instead of ending the stream.
-    private static MediaStreamSource PreviewStream(SpeechPreview preview, CancellationToken cancellationToken)
+    // The first stream, and after a stream ends the one that carries on at the other engine's sample
+    // rate. None left means playback is over.
+    private async Task PlayNextStreamAsync(SpeechPlayback playback, CancellationToken cancellationToken)
     {
-        var format = AudioEncodingProperties.CreatePcm((uint)preview.SampleRate, 1, 16);
-        var source = new MediaStreamSource(new AudioStreamDescriptor(format))
-        {
-            CanSeek = false,
-            BufferTime = TimeSpan.Zero,
-        };
-        var buffer = new short[preview.SampleRate / 10];
-        TimeSpan position = TimeSpan.Zero;
-        source.SampleRequested += async (_, args) =>
-        {
-            MediaStreamSourceSampleRequestDeferral deferral = args.Request.GetDeferral();
-            try
-            {
-                try
-                {
-                    int count = await preview.Samples.ReadAsync(buffer, cancellationToken);
-                    if (count > 0)
-                    {
-                        var bytes = new byte[count * sizeof(short)];
-                        Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
-                        TimeSpan duration = TimeSpan.FromSeconds(count / (double)preview.SampleRate);
-                        MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(bytes.AsBuffer(), position);
-                        sample.Duration = duration;
-                        args.Request.Sample = sample;
-                        position += duration;
-                    }
-
-                    // With no sample the stream ends, and the player raises MediaEnded.
-                }
-                catch (OperationCanceledException)
-                {
-                    // Stopped: end the stream.
-                }
-                finally
-                {
-                    deferral.Complete();
-                }
-            }
-            catch (Exception ex)
-            {
-                // An exception escaping this async void handler would end the process unlogged. The
-                // likely one: ShutDown disposes the player right after cancelling, so the source can be
-                // closed by the time the read returns. Any failure before Complete still ends the stream.
-                AppLog.LogError("PreviewStream", ex);
-            }
-        };
-        return source;
-    }
-
-    public void StopPreview()
-    {
-        _previewCancellation?.Cancel();
-        _previewCancellation = null;
-        _previewPlayer?.Pause();
-        IsPreviewing = false;
-    }
-
-    private MediaPlayer CreatePreviewPlayer()
-    {
-        var player = new MediaPlayer();
-        player.MediaEnded += OnPreviewEnded;
-        return player;
-    }
-
-    // Fires on a WinRT thread, not the UI thread.
-    private void OnPreviewEnded(MediaPlayer sender, object args) =>
-        _dispatcherQueue.TryEnqueue(() => IsPreviewing = false);
-
-    // From MainWindow's Closed handler, before it disposes the engines. MediaPlayer holds a native
-    // resource the GC doesn't free promptly (ClickToSlideshow's ReleasePreviewPlayer).
-    public void ShutDown()
-    {
-        _isShutDown = true;
-        _previewCancellation?.Cancel();
-        StopReading(_reads.Keys.ToList());
-        if (_previewPlayer is null)
+        PlaybackStream? stream = await playback.NextStreamAsync(cancellationToken);
+        if (playback != _playback)
         {
             return;
         }
 
-        _previewPlayer.MediaEnded -= OnPreviewEnded;
-        _previewPlayer.Dispose();
-        _previewPlayer = null;
+        if (stream is null)
+        {
+            StopPlayback();
+            return;
+        }
+
+        _playbackStream = stream;
+        _player!.Play(stream, cancellationToken);
+    }
+
+    private async void OnPlayerStreamEnded(object? sender, EventArgs e)
+    {
+        if (_playback is not SpeechPlayback playback || _playbackCancellation is not CancellationTokenSource cancellation)
+        {
+            return;
+        }
+
+        try
+        {
+            await PlayNextStreamAsync(playback, cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped meanwhile.
+        }
+    }
+
+    // The highlight task follows the word from here too.
+    private void OnPlayerPositionChanged(object? sender, EventArgs e)
+    {
+        if (HeardParagraph() is PlaybackParagraph heard)
+        {
+            ShowTimeRemaining(heard.Block);
+        }
+    }
+
+    // A change while playing takes effect from the next paragraph (Gavin 2026-10-29). The engine
+    // counts the paragraph its reader is on, which runs ahead of the one heard by the player's
+    // buffer, so a change in a paragraph's last moments can apply a paragraph late.
+    private void ChangePlayingVoice()
+    {
+        if (_playback is not null && SelectedVoice?.Voice is Voice voice)
+        {
+            _playback.ChangeVoice(voice, new VoiceSettings(Rate, Pitch));
+        }
+    }
+
+    // DurationEstimate over the blocks not yet heard, the paragraph heard included, at the timing the
+    // estimates last applied: after a voice or speed change, the new one's (Gavin 2026-10-29).
+    private void ShowTimeRemaining(int fromBlock)
+    {
+        if (_playingDocument is not DocumentItem document || fromBlock == _remainingFromBlock)
+        {
+            return;
+        }
+
+        _remainingFromBlock = fromBlock;
+        TimeRemaining = _appliedTiming is VoiceTiming timing
+            ? DurationEstimate.Of(Segmenter.Split(document.Blocks.Skip(fromBlock)), timing)
+            : null;
+    }
+
+    // From MainWindow's Closed handler, before it disposes the engines: closing stops playback
+    // (Gavin 2026-10-29).
+    public void ShutDown()
+    {
+        _isShutDown = true;
+        StopPlayback();
+        StopReading(_reads.Keys.ToList());
+        if (_player is null)
+        {
+            return;
+        }
+
+        _player.StreamEnded -= OnPlayerStreamEnded;
+        _player.PositionChanged -= OnPlayerPositionChanged;
+        _player.Dispose();
+        _player = null;
     }
 }

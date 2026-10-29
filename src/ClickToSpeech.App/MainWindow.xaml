@@ -364,8 +364,8 @@
                         <Rectangle Grid.Column="1" Height="1" Fill="{ThemeResource AppPanelBorderBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                     </Grid>
 
-                    <!-- Voice panel (spec §4.5): both engines in one list, rate, pitch, and a
-                         preview of the first paragraph with the settings as they stand. -->
+                    <!-- Voice panel (spec §4.5): both engines in one list, rate, pitch, and the
+                         player, which replaces the preview of the first paragraph. -->
                     <Border
                         Grid.Row="1"
                         Background="{ThemeResource AppPanelBackgroundBrush}"
@@ -402,18 +402,39 @@
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
 
-                            <Button
-                                x:Name="PreviewButton"
-                                x:Uid="PreviewButton"
-                                Grid.Column="2"
-                                MinWidth="110"
-                                IsEnabled="{x:Bind ViewModel.CanPreview, Mode=OneWay}"
-                                Click="PreviewButton_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <FontIcon Glyph="{x:Bind ViewModel.PreviewButtonGlyph, Mode=OneWay}" FontSize="14"/>
-                                    <TextBlock Text="{x:Bind ViewModel.PreviewButtonText, Mode=OneWay}"/>
-                                </StackPanel>
-                            </Button>
+                            <!-- Read aloud (Gavin 2026-10-29): no seek bar, a paragraph at a time. -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Uid="PreviousParagraphButton"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    IsEnabled="{x:Bind ViewModel.IsPlaying, Mode=OneWay}"
+                                    Click="PreviousParagraphButton_Click">
+                                    <FontIcon Glyph="&#xE892;" FontSize="14"/>
+                                </Button>
+                                <Button
+                                    x:Name="PlayButton"
+                                    MinWidth="44"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.PlayButtonText, Mode=OneWay}"
+                                    AutomationProperties.Name="{x:Bind ViewModel.PlayButtonText, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}"
+                                    Click="PlayButton_Click">
+                                    <FontIcon Glyph="{x:Bind ViewModel.PlayButtonGlyph, Mode=OneWay}" FontSize="14"/>
+                                </Button>
+                                <Button
+                                    x:Uid="NextParagraphButton"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    IsEnabled="{x:Bind ViewModel.IsPlaying, Mode=OneWay}"
+                                    Click="NextParagraphButton_Click">
+                                    <FontIcon Glyph="&#xE893;" FontSize="14"/>
+                                </Button>
+                                <Button
+                                    x:Uid="StopButton"
+                                    Style="{StaticResource IconButtonStyle}"
+                                    IsEnabled="{x:Bind ViewModel.IsPlaying, Mode=OneWay}"
+                                    Click="StopButton_Click">
+                                    <FontIcon Glyph="&#xE71A;" FontSize="14"/>
+                                </Button>
+                            </StackPanel>
 
                             <StackPanel Grid.Row="1" Grid.Column="0">
                                 <Grid>
@@ -472,6 +493,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Uid="TextHeaderLabel" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                         <TextBlock
@@ -482,6 +504,14 @@
                             TextTrimming="CharacterEllipsis"
                             VerticalAlignment="Center"/>
                         <Rectangle Grid.Column="2" Height="1" Fill="{ThemeResource AppPanelBorderBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                        <!-- Time remaining while playing, from the estimate (Gavin 2026-10-29). -->
+                        <TextBlock
+                            Grid.Column="3"
+                            Text="{x:Bind ViewModel.TimeRemainingText, Mode=OneWay}"
+                            Margin="12,0,0,0"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            VerticalAlignment="Center"
+                            Visibility="{x:Bind ViewModel.IsPlaying, Mode=OneWay}"/>
                     </Grid>
 
                     <!-- Preview pane (spec §4.5): read-only, so a bad extraction is caught before

@@ -3,6 +3,12 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.15 — unreleased
+
+### Improvements
+
+- Listen in the app: Play reads the selected document aloud from the start, with Pause, Stop, and next and previous paragraph, and shows about how long is left. A change of voice, speed or pitch is heard from the next paragraph. Saving stops playback first. Play replaces the Preview button.
+
 ## 0.7.14 — unreleased
 
 ### Improvements

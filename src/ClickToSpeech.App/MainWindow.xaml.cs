@@ -546,7 +546,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void PreviewButton_Click(object sender, RoutedEventArgs e) => await ViewModel.TogglePreviewAsync();
+    private async void PlayButton_Click(object sender, RoutedEventArgs e) => await ViewModel.PlayOrPauseAsync();
+
+    private void StopButton_Click(object sender, RoutedEventArgs e) => ViewModel.StopPlayback();
+
+    private async void PreviousParagraphButton_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel.PreviousParagraphAsync();
+
+    private async void NextParagraphButton_Click(object sender, RoutedEventArgs e) =>
+        await ViewModel.NextParagraphAsync();
 
     private async void GetMoreVoicesLink_Click(object sender, RoutedEventArgs e) =>
         await Launcher.LaunchUriAsync(new Uri("ms-settings:speech"));
@@ -584,7 +592,7 @@ public sealed partial class MainWindow : Window
 
     // Undo works wherever focus is, not only in the list, and so does Enter for Save (spec §0.3).
     // Enter is left alone on a button or a combo box, which act on it themselves (it would start
-    // a preview and a save at once), and while a dialog, menu or drop-down is open.
+    // playing and a save at once), and while a dialog, menu or drop-down is open.
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
