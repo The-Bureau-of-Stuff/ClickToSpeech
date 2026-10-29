@@ -17,7 +17,7 @@ public static class JoinPauses
     // 0.6 s for OneCore Zira, 0.9 s for SAPI5 David), and a heading as a clear break before it.
     // BetweenSentences is only the fallback for a split paragraph whose first piece is a single
     // sentence; otherwise the split matches the voice's own sentence pause (SentencePauseSamples).
-    // The preview's join falls back to it too (SpeechPreview), so it sounds like the saved file.
+    // The preview's join falls back to it too (SpeechPreview) when it has no sentence pause to read.
     public static readonly TimeSpan BetweenSentences = TimeSpan.FromSeconds(0.95);
     public static readonly TimeSpan BetweenParagraphs = TimeSpan.FromSeconds(1.3);
     public static readonly TimeSpan BeforeHeading = TimeSpan.FromSeconds(1.8);

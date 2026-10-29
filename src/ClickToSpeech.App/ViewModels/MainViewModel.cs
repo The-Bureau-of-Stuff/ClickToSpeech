@@ -997,27 +997,37 @@ public partial class MainViewModel : ObservableObject
             MediaStreamSourceSampleRequestDeferral deferral = args.Request.GetDeferral();
             try
             {
-                int count = await preview.Samples.ReadAsync(buffer, cancellationToken);
-                if (count > 0)
+                try
                 {
-                    var bytes = new byte[count * sizeof(short)];
-                    Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
-                    TimeSpan duration = TimeSpan.FromSeconds(count / (double)preview.SampleRate);
-                    MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(bytes.AsBuffer(), position);
-                    sample.Duration = duration;
-                    args.Request.Sample = sample;
-                    position += duration;
-                }
+                    int count = await preview.Samples.ReadAsync(buffer, cancellationToken);
+                    if (count > 0)
+                    {
+                        var bytes = new byte[count * sizeof(short)];
+                        Buffer.BlockCopy(buffer, 0, bytes, 0, bytes.Length);
+                        TimeSpan duration = TimeSpan.FromSeconds(count / (double)preview.SampleRate);
+                        MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(bytes.AsBuffer(), position);
+                        sample.Duration = duration;
+                        args.Request.Sample = sample;
+                        position += duration;
+                    }
 
-                // With no sample the stream ends, and the player raises MediaEnded.
+                    // With no sample the stream ends, and the player raises MediaEnded.
+                }
+                catch (OperationCanceledException)
+                {
+                    // Stopped: end the stream.
+                }
+                finally
+                {
+                    deferral.Complete();
+                }
             }
-            catch (OperationCanceledException)
+            catch (Exception ex)
             {
-                // Stopped: end the stream.
-            }
-            finally
-            {
-                deferral.Complete();
+                // An exception escaping this async void handler would end the process unlogged. The
+                // likely one: ShutDown disposes the player right after cancelling, so the source can be
+                // closed by the time the read returns. Any failure before Complete still ends the stream.
+                AppLog.LogError("PreviewStream", ex);
             }
         };
         return source;

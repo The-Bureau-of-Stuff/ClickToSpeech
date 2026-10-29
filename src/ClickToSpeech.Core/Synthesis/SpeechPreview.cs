@@ -65,12 +65,14 @@ public sealed class SpeechPreview
                 if (restClip.SampleRate != firstClip.SampleRate)
                 {
                     throw new InvalidOperationException(
-                        $"The voice changed sample rate mid-paragraph ({firstClip.SampleRate} Hz, then {restClip.SampleRate} Hz).");
+                        $"The voice changed sample rate mid-paragraph ({firstClip.SampleRate} Hz, "
+                        + $"then {restClip.SampleRate} Hz).");
                 }
 
                 short[] restAudio = JoinPauses.WithoutTrailingZeros(restClip.Samples).ToArray();
-                // A rest of one sentence has no pause to read; it falls back to conversion's own
-                // fallback, so the preview sounds like the saved file (Gavin's call, 0.7.13).
+                // A rest of one sentence has no pause of the voice's own to read, so the join takes the
+                // pause conversion falls back to for the same reason (Gavin's call, 0.7.13). The saved
+                // file can differ: a short paragraph is synthesised whole, with the voice's own pause.
                 int pause = JoinPauses.SentencePauseSamples(restAudio, Segmenter.CountSentences(restText))
                     ?? (int)Math.Round(JoinPauses.BetweenSentences.TotalSeconds * restClip.SampleRate);
 

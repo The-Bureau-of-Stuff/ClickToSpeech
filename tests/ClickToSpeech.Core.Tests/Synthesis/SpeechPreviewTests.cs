@@ -34,12 +34,15 @@ public sealed class SpeechPreviewTests
     // The engines pad each clip (OneCore ~740 ms after, ~250 ms before), so left alone the join was
     // about 1 s. It is cut to the voice's own pause between sentences, read from the rest: here the
     // first clip trails 0.75 s of quiet and the rest leads with 0.25 s, against a 0.3 s inner pause.
+    // The two quiet runs differ in level so the expected samples pin how the pause is split: half
+    // from the start of the tail, half from the end of the lead-in.
     [Fact]
     public async Task StartAsync_JoinIsTheVoicesOwnSentencePauseReadFromTheRest()
     {
         const int innerPause = 4800;
         short[] firstClip = [.. Level(1000, 8000), .. Level(100, 12000)];
-        short[] restClip = [.. Level(100, 4000), .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
+        short[] restClip =
+            [.. Level(200, 4000), .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
         var provider = new FakeProvider(firstClip, restClip);
         SpeechPreview preview = await StartAsync(provider);
 
@@ -53,11 +56,30 @@ public sealed class SpeechPreviewTests
         [
             .. Level(1000, 8000),
             .. Level(100, innerPause / 2),
-            .. Level(100, innerPause / 2),
+            .. Level(200, innerPause / 2),
             .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000),
         ];
         Assert.Equal(expected, all);
         Assert.Equal(SampleRate, preview.SampleRate);
+    }
+
+    // The rest starts with no quiet, so the first clip's tail carries the whole 0.3 s pause rather
+    // than only its half, and no silence is added.
+    [Fact]
+    public async Task StartAsync_RestWithNoQuietLeadIn_TheFirstSentencesTailCarriesTheWholePause()
+    {
+        const int innerPause = 4800;
+        short[] firstClip = [.. Level(1000, 8000), .. Level(100, 12000)];
+        short[] restClip = [.. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
+        var provider = new FakeProvider(firstClip, restClip);
+        SpeechPreview preview = await StartAsync(provider);
+
+        provider.ReleaseRest();
+        await preview.Rest.WaitAsync(Timeout);
+        short[] all = await ReadAllAsync(preview.Samples);
+
+        short[] expected = [.. Level(1000, 8000), .. Level(100, innerPause), .. restClip];
+        Assert.Equal(expected, all);
     }
 
     // The first clip ends with no quiet, so the rest's 0.25 s lead-in takes the whole share it has
@@ -66,7 +88,8 @@ public sealed class SpeechPreviewTests
     public async Task StartAsync_FirstSentenceWithNoQuietTail_TheRestsLeadInCoversItsShare()
     {
         const int innerPause = 4800;
-        short[] restClip = [.. Level(100, 4000), .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
+        short[] restClip =
+            [.. Level(100, 4000), .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
         var provider = new FakeProvider(restClip: restClip);
         SpeechPreview preview = await StartAsync(provider);
 
@@ -83,13 +106,14 @@ public sealed class SpeechPreviewTests
         Assert.Equal(expected, all);
     }
 
-    // A rest of one sentence has no pause of its own to read; the join falls back to the saved
-    // file's own fallback, so the preview matches what is saved.
+    // A rest of one sentence has no pause of its own to read, so the join takes JoinPauses'
+    // BetweenSentences, the fallback conversion uses when it has none to read either.
     [Fact]
     public async Task StartAsync_RestOfOneSentence_JoinsWithTheFallbackPause()
     {
         var provider = new FakeProvider();
-        SpeechPreview preview = await StartAsync(provider, new SpeechSegment(BlockKind.Paragraph, "One here. Two here."));
+        SpeechPreview preview =
+            await StartAsync(provider, new SpeechSegment(BlockKind.Paragraph, "One here. Two here."));
 
         provider.ReleaseRest();
         await preview.Rest.WaitAsync(Timeout);
@@ -111,7 +135,11 @@ public sealed class SpeechPreviewTests
     {
         var provider = new FakeProvider();
         SpeechPreview preview = await SpeechPreview.StartAsync(
-            provider, FakeVoice, Paragraph with { Kind = kind }, new VoiceSettings(1.5, VoicePitch.XHigh), CancellationToken.None);
+            provider,
+            FakeVoice,
+            Paragraph with { Kind = kind },
+            new VoiceSettings(1.5, VoicePitch.XHigh),
+            CancellationToken.None);
 
         provider.ReleaseRest();
         await preview.Rest.WaitAsync(Timeout);
@@ -129,7 +157,8 @@ public sealed class SpeechPreviewTests
     {
         var provider = new FakeProvider();
 
-        SpeechPreview preview = await StartAsync(provider, new SpeechSegment(BlockKind.Paragraph, "Only one sentence here."));
+        SpeechPreview preview =
+            await StartAsync(provider, new SpeechSegment(BlockKind.Paragraph, "Only one sentence here."));
 
         Assert.Single(provider.Calls);
         Assert.True(preview.Rest.IsCompletedSuccessfully);
@@ -162,6 +191,19 @@ public sealed class SpeechPreviewTests
         Assert.Equal(FakeProvider.ClipLength, (await ReadAllAsync(preview.Samples).WaitAsync(Timeout)).Length);
     }
 
+    // Joined as they are, samples at two rates would play the rest at the wrong speed and pitch.
+    [Fact]
+    public async Task StartAsync_RestAtAnotherSampleRate_RestFaultsAndPlaybackEndsAfterTheFirstSentence()
+    {
+        var provider = new FakeProvider(restSampleRate: 22050);
+        SpeechPreview preview = await StartAsync(provider);
+
+        provider.ReleaseRest();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => preview.Rest.WaitAsync(Timeout));
+        Assert.Equal(FakeProvider.ClipLength, (await ReadAllAsync(preview.Samples).WaitAsync(Timeout)).Length);
+    }
+
     private static Task<SpeechPreview> StartAsync(
         FakeProvider provider, SpeechSegment? segment = null, CancellationToken cancellationToken = default) =>
         SpeechPreview.StartAsync(provider, FakeVoice, segment ?? Paragraph, new VoiceSettings(), cancellationToken);
@@ -184,7 +226,8 @@ public sealed class SpeechPreviewTests
     // The first call returns at once; the second waits until the test releases or fails it. By
     // default each clip is a constant level well above the quiet threshold, with no quiet at its
     // ends and no pause inside.
-    private sealed class FakeProvider(short[]? firstClip = null, short[]? restClip = null) : IVoiceProvider
+    private sealed class FakeProvider(
+        short[]? firstClip = null, short[]? restClip = null, int restSampleRate = SampleRate) : IVoiceProvider
     {
         public const int ClipLength = 8000;
         public const short FirstLevel = 1000;
@@ -212,7 +255,7 @@ public sealed class SpeechPreviewTests
             }
 
             await rest.Task.WaitAsync(cancellationToken);
-            return new MonoPcm(SampleRate, restSamples);
+            return new MonoPcm(restSampleRate, restSamples);
         }
     }
 }

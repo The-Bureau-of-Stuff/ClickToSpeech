@@ -6,7 +6,8 @@ namespace ClickToSpeech.Core.Audio;
 // The reader waits when it has caught up, rather than taking the gap for the end.
 public sealed class PcmQueue
 {
-    private readonly Channel<short[]> pieces = Channel.CreateUnbounded<short[]>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly Channel<short[]> pieces =
+        Channel.CreateUnbounded<short[]>(new UnboundedChannelOptions { SingleReader = true });
     private short[] current = [];
     private int offset;
 
