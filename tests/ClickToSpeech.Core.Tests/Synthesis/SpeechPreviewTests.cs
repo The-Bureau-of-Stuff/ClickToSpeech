@@ -60,7 +60,31 @@ public sealed class SpeechPreviewTests
         Assert.Equal(SampleRate, preview.SampleRate);
     }
 
-    // A rest of one sentence has no pause of its own to read; the join falls back to 0.6 s.
+    // The first clip ends with no quiet, so the rest's 0.25 s lead-in takes the whole share it has
+    // rather than only half the 0.3 s pause, and silence makes up the 0.05 s left.
+    [Fact]
+    public async Task StartAsync_FirstSentenceWithNoQuietTail_TheRestsLeadInCoversItsShare()
+    {
+        const int innerPause = 4800;
+        short[] restClip = [.. Level(100, 4000), .. Level(2000, 4000), .. new short[innerPause], .. Level(2000, 4000)];
+        var provider = new FakeProvider(restClip: restClip);
+        SpeechPreview preview = await StartAsync(provider);
+
+        provider.ReleaseRest();
+        await preview.Rest.WaitAsync(Timeout);
+        short[] all = await ReadAllAsync(preview.Samples);
+
+        short[] expected =
+        [
+            .. Level(FakeProvider.FirstLevel, FakeProvider.ClipLength),
+            .. new short[800],
+            .. restClip,
+        ];
+        Assert.Equal(expected, all);
+    }
+
+    // A rest of one sentence has no pause of its own to read; the join falls back to the saved
+    // file's own fallback, so the preview matches what is saved.
     [Fact]
     public async Task StartAsync_RestOfOneSentence_JoinsWithTheFallbackPause()
     {
@@ -74,7 +98,7 @@ public sealed class SpeechPreviewTests
         short[] expected =
         [
             .. Level(FakeProvider.FirstLevel, FakeProvider.ClipLength),
-            .. new short[(int)(0.6 * SampleRate)],
+            .. new short[(int)(0.95 * SampleRate)],
             .. Level(FakeProvider.RestLevel, FakeProvider.ClipLength),
         ];
         Assert.Equal(expected, all);

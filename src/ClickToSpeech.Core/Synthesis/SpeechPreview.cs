@@ -12,10 +12,6 @@ namespace ClickToSpeech.Core.Synthesis;
 // shortens the quiet at the join, keeping the end of the first sentence's quiet tail first.
 public sealed class SpeechPreview
 {
-    // The voice's pause can only be read from a clip of two or more sentences; this is the one
-    // measured for OneCore Zira (0.6 s), for a rest of one sentence.
-    private static readonly TimeSpan FallbackSentencePause = TimeSpan.FromSeconds(0.6);
-
     private SpeechPreview(int sampleRate, PcmQueue samples, Task rest)
     {
         SampleRate = sampleRate;
@@ -39,7 +35,7 @@ public sealed class SpeechPreview
         VoiceSettings settings,
         CancellationToken cancellationToken)
     {
-        double rate = segment.Kind == BlockKind.Heading ? settings.Rate * SpeechConverter.HeadingRate : settings.Rate;
+        double rate = SpeechConverter.RateFor(segment, settings);
         IReadOnlyList<string> sentences = Segmenter.SplitSentences(segment.Text);
         MonoPcm firstClip = await provider.SynthesizeSsmlAsync(
             voice, Ssml.ForText(sentences[0], voice.Language, settings.Pitch), rate, cancellationToken);
@@ -73,8 +69,10 @@ public sealed class SpeechPreview
                 }
 
                 short[] restAudio = JoinPauses.WithoutTrailingZeros(restClip.Samples).ToArray();
+                // A rest of one sentence has no pause to read; it falls back to conversion's own
+                // fallback, so the preview sounds like the saved file (Gavin's call, 0.7.13).
                 int pause = JoinPauses.SentencePauseSamples(restAudio, Segmenter.CountSentences(restText))
-                    ?? (int)Math.Round(FallbackSentencePause.TotalSeconds * restClip.SampleRate);
+                    ?? (int)Math.Round(JoinPauses.BetweenSentences.TotalSeconds * restClip.SampleRate);
 
                 // Up to half the pause is the rest's lead-in, the remainder the first sentence's tail;
                 // whichever side is short of quiet leaves its share to the other, then to silence.
@@ -87,7 +85,8 @@ public sealed class SpeechPreview
             }
             finally
             {
-                // Ends playback after what was queued, whether the rest arrived, failed or was cancelled.
+                // Ends the stream whether the rest arrived, failed or was cancelled, so a reader waiting
+                // for more is released. On a failure the app stops playback at once and shows the error.
                 samples.Complete();
             }
         }

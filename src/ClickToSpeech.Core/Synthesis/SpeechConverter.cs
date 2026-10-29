@@ -25,6 +25,10 @@ public static class SpeechConverter
     // one step of its integer scale.
     public const double HeadingRate = 0.9;
 
+    // The preview reads at this rate too, so it sounds like the saved file.
+    public static double RateFor(SpeechSegment segment, VoiceSettings settings) =>
+        segment.Kind == BlockKind.Heading ? settings.Rate * HeadingRate : settings.Rate;
+
     // Everything is built in the temp folder and placed at output.Path only when complete, so a
     // failure or a cancel never leaves a partial file there, nor harms one that was already there.
     // Cancellation is checked between segments, so it takes effect within one (spec §5).
@@ -54,9 +58,11 @@ public static class SpeechConverter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     SpeechSegment segment = output.Segments[index];
-                    double rate = segment.Kind == BlockKind.Heading ? settings.Rate * HeadingRate : settings.Rate;
                     MonoPcm clip = await provider.SynthesizeSsmlAsync(
-                        voice, Ssml.ForText(segment.Text, voice.Language, settings.Pitch), rate, cancellationToken);
+                        voice,
+                        Ssml.ForText(segment.Text, voice.Language, settings.Pitch),
+                        RateFor(segment, settings),
+                        cancellationToken);
                     timings.Add(joiner.Append(segment, clip));
                     progress?.Report(new ConversionProgress(index + 1, output.Segments.Count, joiner.Duration));
                 }

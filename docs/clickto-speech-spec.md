@@ -509,8 +509,8 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
 - **The preview's one join is the voice's own pause between sentences** (0.7.13, Gavin's call).
   0.7.12 left it to the two clips' padding, as conversion does for a split paragraph: about 0.85 s
   for both Zira and Bdl, against their own sentence pauses of about 0.5 s and 0.13 s. The pause is
-  read from the rest of the paragraph (`JoinPauses.SentencePauseSamples`), or is 0.6 s when the
-  rest is one sentence, and the quiet at the join is cut to it. Measured on the app's audio in the
+  read from the rest of the paragraph (`JoinPauses.SentencePauseSamples`), or is
+  `JoinPauses.BetweenSentences` (0.95 s, conversion's own fallback) when the rest is one sentence, and the quiet at the join is cut to it. Measured on the app's audio in the
   0.7.13 dev build: Zira 0.53 s, Bdl 0.13 s. Conversion's joins are unchanged.
 - **Rate runs 0.5× to 2×** in steps of 0.1. Keyboard: Delete, Ctrl+A and Ctrl+↑/↓ in the list
   (Ctrl+←/→ too, as in the siblings), Ctrl+Z anywhere.
