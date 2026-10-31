@@ -46,13 +46,15 @@ public partial class DocumentItem : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusMessage))]
     private bool _isLoading = true;
 
+    // The .resw key of why the document has no text. A key rather than the text, looked up only when
+    // shown, so the view model's reads run under the unit-test host, where strings can't be loaded.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DetailText))]
     [NotifyPropertyChangedFor(nameof(HasError))]
     [NotifyPropertyChangedFor(nameof(StatusMessage))]
-    private string? _errorDetail;
+    private string? _errorMessageKey;
 
-    public bool HasError => ErrorDetail is not null;
+    public bool HasError => ErrorMessageKey is not null;
 
     // Set while a scan's pages are read by OCR, about half a second each, so a long scan shows how
     // far it has got rather than "Reading…" for minutes.
@@ -71,7 +73,8 @@ public partial class DocumentItem : ObservableObject
     private TimeSpan? _estimatedDuration;
 
     // Shown in place of the text in the preview pane while there is none to show.
-    public string? StatusMessage => IsLoading ? ReadingText : ErrorDetail;
+    public string? StatusMessage =>
+        IsLoading ? ReadingText : ErrorMessageKey is string key ? AppStrings.Get(key) : null;
 
     private string ReadingText => Recognition is RecognitionProgress recognition
         ? string.Format(AppStrings.Get("DocumentRecognizingFormat"), recognition.PagesRead, recognition.PagesToRead)
@@ -114,9 +117,9 @@ public partial class DocumentItem : ObservableObject
         IsLoading = false;
     }
 
-    public void ApplyError(string detail)
+    public void ApplyError(string messageKey)
     {
-        ErrorDetail = detail;
+        ErrorMessageKey = messageKey;
         IsLoading = false;
     }
 }

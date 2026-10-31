@@ -60,11 +60,14 @@ public partial class MainViewModel : ObservableObject
     private SpeechPlayback? _playback;
     private PlaybackStream? _playbackStream;
     private CancellationTokenSource? _playbackCancellation;
-    private DocumentItem? _playingDocument;
 
-    // The block TimeRemaining was last worked out from: it is shown to the minute, so once per
+    // The documents handed to _playback, in list order from the one Play started on: a
+    // PlaybackParagraph's Document indexes this. Grows as later documents finish being read.
+    private readonly List<DocumentItem> _playingDocuments = [];
+
+    // The paragraph TimeRemaining was last worked out from: it is shown to the minute, so once per
     // paragraph is enough. The timing it uses is the one the estimates last applied.
-    private int? _remainingFromBlock;
+    private PlaybackParagraph? _remainingFrom;
     private VoiceTiming? _appliedTiming;
 
     // For the close prompt (spec §0.3): every change to the list bumps _changeVersion, and a save
@@ -155,12 +158,14 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanPlay))]
     [NotifyPropertyChangedFor(nameof(PlayButtonText))]
     [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonToolTip))]
     private bool _isPlaying;
 
     // Set by Pause before the first stream or between two streams too: PlayNextStreamAsync holds it.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PlayButtonText))]
     [NotifyPropertyChangedFor(nameof(PlayButtonGlyph))]
+    [NotifyPropertyChangedFor(nameof(PlayButtonToolTip))]
     private bool _isPaused;
 
     // Playing and not paused: the Play button is Pause then.
@@ -168,13 +173,16 @@ public partial class MainViewModel : ObservableObject
 
     public string PlayButtonText => AppStrings.Get(IsSounding ? "PauseText" : "PlayText");
 
+    // The tooltip names the Space key (Gavin 2026-10-29).
+    public string PlayButtonToolTip => AppStrings.Get(IsSounding ? "PauseToolTip" : "PlayToolTip");
+
     // Segoe Fluent Icons: Pause while it sounds, Play otherwise.
     public string PlayButtonGlyph => IsSounding ? "\uE769" : "\uE768";
 
     public bool CanPlay => IsPlaying || (SelectedVoice is not null && DocumentToPlay() is not null);
 
-    // What is left of the document playing, from the paragraph heard; null when nothing plays or the
-    // voice isn't timed yet.
+    // What is left to play, from the paragraph heard to the end of the last document queued; null when
+    // nothing plays or the voice isn't timed yet.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TimeRemainingText))]
     private TimeSpan? _timeRemaining;
@@ -187,17 +195,19 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private HeardText? _heard;
 
-    // The message bar's error row. The window shows it, and the window's own errors, itself.
-    public event EventHandler<string>? ErrorReported;
+    // A voice failed while playing; the window puts it in the message bar's error row. Raised as soon
+    // as it fails, while the audio already made plays on to its end.
+    public event EventHandler<Voice>? PlaybackVoiceFailed;
 
     // The message bar's skipped row; empty closes it. Each report is a new list, so the same skips
     // reported again still raise a change and reopen a row the user has closed.
     [ObservableProperty]
     private IReadOnlyList<SkippedItem> _skippedItems = [];
 
-    // Set once anything this session couldn't be read. An item skipped only as already added
-    // doesn't count: the user lost nothing by it.
-    private bool _hadUnreadableSkips;
+    // Set once this session a document of a supported type couldn't be read, or a voice failed while
+    // playing, and kept even after the document is removed. A skipped unsupported file doesn't count
+    // (Gavin 2026-10-31: rejecting it is not an error), nor does one skipped as already added.
+    private bool _hadProblems;
 
     // The documents' folder, which leads the window title.
     [ObservableProperty]
@@ -252,8 +262,8 @@ public partial class MainViewModel : ObservableObject
     public bool HasUnsavedChanges => Documents.Any(item => item.HasText) && _changeVersion != _savedVersion;
 
     // Whether this session let the user down, which holds back the rating prompt (Bureau.Common
-    // RatingPrompt): a document that couldn't be read, or anything skipped other than a repeat.
-    public bool HasLoadProblems() => _hadUnreadableSkips || Documents.Any(item => item.HasError);
+    // RatingPrompt). See _hadProblems for what counts.
+    public bool HadProblemsThisSession() => _hadProblems;
 
     // Enumerating both engines took 300 ms at M0, so it runs off the UI thread, after the window
     // is up. rememberedVoiceKey is VoiceKeys' form; without it, or once that voice is uninstalled,
@@ -285,7 +295,7 @@ public partial class MainViewModel : ObservableObject
             [.. skippedNames, .. filePaths.Where(path => !DocumentSelection.IsSupported(path)).Select(path => Path.GetFileName(path))]);
 
         List<DocumentItem> added = AppendNew(supported, skipped);
-        SetSkippedFiles(skipped);
+        SkippedItems = skipped;
         _undoStack.Clear();
 
         // Initial order is always natural; a remembered other choice is applied on top, which
@@ -309,7 +319,11 @@ public partial class MainViewModel : ObservableObject
         DocumentSelection selection = await Task.Run(() => DocumentSelection.Expand(paths));
         List<SkippedItem> skipped = CantBeRead([.. skippedNames, .. selection.SkippedNames]);
         List<DocumentItem> added = AppendNew(selection.FilePaths, skipped);
-        SetSkippedFiles(skipped);
+        SkippedItems = skipped;
+
+        // A dropped document with no path on disk (a .docx inside a zip) is a document that couldn't be
+        // read, not a file of a type the app rejects.
+        _hadProblems |= skippedNames.Any(DocumentSelection.IsSupported);
         if (added.Count == 0)
         {
             return;
@@ -328,7 +342,6 @@ public partial class MainViewModel : ObservableObject
             }
             _suppressCollectionTracking = false;
             StopReading(added);
-            StopPlaybackOfAny(added);
             ShowADocumentIfNoneShown();
             RefreshListState();
         });
@@ -362,12 +375,6 @@ public partial class MainViewModel : ObservableObject
 
     private static List<SkippedItem> CantBeRead(IEnumerable<string> names) =>
         names.Select(name => new SkippedItem(name, SkipReason.CantBeRead)).ToList();
-
-    private void SetSkippedFiles(List<SkippedItem> skipped)
-    {
-        _hadUnreadableSkips |= skipped.Any(item => item.Reason != SkipReason.AlreadyAdded);
-        SkippedItems = skipped;
-    }
 
     private Task ReadAllAsync(IEnumerable<DocumentItem> items) => Task.WhenAll(items.Select(ReadAsync));
 
@@ -419,6 +426,8 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        _hadProblems |= item.HasError;
+        QueueReadyDocuments();
         OnPropertyChanged(nameof(CanPlay));
         OnPropertyChanged(nameof(CanSave));
         await RefreshEstimatesAsync();
@@ -442,11 +451,11 @@ public partial class MainViewModel : ObservableObject
                     : null);
             if (blocks is null)
             {
-                item.ApplyError(AppStrings.Get("DocumentMissingMessage"));
+                item.ApplyError("DocumentMissingMessage");
             }
             else if (blocks.Count == 0)
             {
-                item.ApplyError(AppStrings.Get(NoTextMessageKey(item.SourcePath)));
+                item.ApplyError(NoTextMessageKey(item.SourcePath));
             }
             else
             {
@@ -468,7 +477,7 @@ public partial class MainViewModel : ObservableObject
                 AppLog.LogError("ReadAsync", ex);
             }
 
-            item.ApplyError(missing ? AppStrings.Get("DocumentMissingMessage") : DescribeReadError(ex));
+            item.ApplyError(missing ? "DocumentMissingMessage" : ReadErrorMessageKey(ex));
         }
     }
 
@@ -495,10 +504,11 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // A removed document must not go on being read aloud with no row left to show what is heard.
+    // A removed document must not go on being read aloud, or be read later, with no row left to show
+    // what is heard (Gavin 2026-10-29). One before the document Play started on was never queued.
     private void StopPlaybackOfAny(IEnumerable<DocumentItem> items)
     {
-        if (_playingDocument is DocumentItem playing && items.Contains(playing))
+        if (items.Any(_playingDocuments.Contains))
         {
             StopPlayback();
         }
@@ -523,10 +533,8 @@ public partial class MainViewModel : ObservableObject
         : PdfReader.CanRecognizeText ? "DocumentNoTextRecognizedMessage"
         : "DocumentNoTextPdfMessage";
 
-    private static string DescribeReadError(Exception ex) =>
-        ex is IOException or UnauthorizedAccessException
-            ? AppStrings.Get("DocumentLockedMessage")
-            : AppStrings.Get("DocumentDamagedMessage");
+    private static string ReadErrorMessageKey(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException ? "DocumentLockedMessage" : "DocumentDamagedMessage";
 
     public void ApplySort(SortOrder order)
     {
@@ -541,6 +549,7 @@ public partial class MainViewModel : ObservableObject
     // Clear and re-add under _suppressCollectionTracking, so the whole reorder is one undo step.
     private void ApplyOrder(List<DocumentItem> newOrder)
     {
+        StopPlayback();
         List<DocumentItem> previous = Documents.ToList();
         ReplaceAll(newOrder);
         _undoStack.Push(() => ReplaceAll(previous));
@@ -630,6 +639,7 @@ public partial class MainViewModel : ObservableObject
             }
         }
 
+        StopPlayback();
         var moves = new List<(int From, int To)>();
         _suppressCollectionTracking = true;
         foreach (int index in indices)
@@ -653,10 +663,14 @@ public partial class MainViewModel : ObservableObject
         });
     }
 
+    // Reordering, removing and Undo stop playback (Gavin 2026-10-29): it plays the documents in the
+    // list's order, and a SpeechPlayback can't reorder or take back the documents it has been given.
+    // Removing stops it only for a document it was given (StopPlaybackOfAny).
     public void Undo()
     {
         if (_undoStack.TryPop(out Action? action))
         {
+            StopPlayback();
             action?.Invoke();
         }
     }
@@ -673,6 +687,7 @@ public partial class MainViewModel : ObservableObject
         // document, as UWP's did. Both become one undo step.
         if (e.Action == NotifyCollectionChangedAction.Move)
         {
+            StopPlayback();
             PushUndoForDrag(e.OldStartingIndex, e.NewStartingIndex);
         }
         else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is [DocumentItem removed])
@@ -682,6 +697,7 @@ public partial class MainViewModel : ObservableObject
         else if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is [DocumentItem added]
             && _dragRemoval is (DocumentItem pending, int fromIndex) && pending == added)
         {
+            StopPlayback();
             PushUndoForDrag(fromIndex, e.NewStartingIndex);
             _dragRemoval = null;
         }
@@ -837,11 +853,7 @@ public partial class MainViewModel : ObservableObject
 
         UpdateSummary();
         _appliedTiming = timing;
-        if (_remainingFromBlock is int block)
-        {
-            _remainingFromBlock = null;
-            ShowTimeRemaining(block);
-        }
+        RefreshTimeRemaining();
     }
 
     // The documents a save converts, in list order. Error rows are left out, and reported as
@@ -967,7 +979,7 @@ public partial class MainViewModel : ObservableObject
             IsSaving = false;
             if (unreadableNames.Count > 0)
             {
-                SetSkippedFiles(CantBeRead(unreadableNames));
+                SkippedItems = CantBeRead(unreadableNames);
             }
         }
 
@@ -1016,9 +1028,53 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // The selected document, or the first one with text. Carrying on down the list is a later task.
+    // The selected document, or the first one with text. Playback carries on down the list from it.
     private DocumentItem? DocumentToPlay() =>
         SelectedDocument is { HasText: true } ? SelectedDocument : Documents.FirstOrDefault(item => item.HasText);
+
+    // The documents after `after` that playback can carry on into, in list order: those with text,
+    // passing over rows that couldn't be read, as a one-file save does (DocumentsToConvert). It stops at
+    // the first document still being read, which is queued when its read finishes (QueueReadyDocuments),
+    // so the order heard is the list's whatever order the reads finish in.
+    private IReadOnlyList<DocumentItem> ReadyDocumentsAfter(DocumentItem after)
+    {
+        var ready = new List<DocumentItem>();
+        foreach (DocumentItem item in Documents.SkipWhile(item => item != after).Skip(1))
+        {
+            if (item.IsLoading)
+            {
+                break;
+            }
+
+            if (item.HasText)
+            {
+                ready.Add(item);
+            }
+        }
+
+        return ready;
+    }
+
+    // Documents added while playing join the end of what will be played (Gavin 2026-10-29), once read.
+    private void QueueReadyDocuments()
+    {
+        if (_playback is not SpeechPlayback playback || _playingDocuments.Count == 0)
+        {
+            return;
+        }
+
+        IReadOnlyList<DocumentItem> ready = ReadyDocumentsAfter(_playingDocuments[^1]);
+        foreach (DocumentItem item in ready)
+        {
+            _playingDocuments.Add(item);
+            playback.AddDocument(item.Blocks);
+        }
+
+        if (ready.Count > 0)
+        {
+            RefreshTimeRemaining();
+        }
+    }
 
     // Play starts from the document's first paragraph; while playing it pauses, and paused it resumes
     // (Gavin 2026-10-29: Pause is the resume, Stop means stop).
@@ -1052,11 +1108,11 @@ public partial class MainViewModel : ObservableObject
         _playbackCancellation = null;
         _playback = null;
         _playbackStream = null;
-        _playingDocument = null;
+        _playingDocuments.Clear();
         _player?.Stop();
         IsPlaying = false;
         IsPaused = false;
-        _remainingFromBlock = null;
+        _remainingFrom = null;
         TimeRemaining = null;
         Heard = null;
     }
@@ -1075,19 +1131,30 @@ public partial class MainViewModel : ObservableObject
 
     public Task PreviousParagraphAsync() => SkipParagraphsAsync(-1);
 
-    // From the paragraph heard, which the engine's reader can be a little ahead of. Past the last
-    // paragraph is the next document's first, a later task, so Next there does nothing yet.
+    // From the paragraph heard, which the engine's reader can be a little ahead of, and across the
+    // documents' ends in list order. Next on the last paragraph of all does nothing; Previous on the
+    // first restarts it.
     private async Task SkipParagraphsAsync(int delta)
     {
-        if (_playingDocument is not DocumentItem document || HeardParagraph() is not PlaybackParagraph heard)
+        if (HeardParagraph() is not PlaybackParagraph heard)
         {
             return;
         }
 
+        DocumentItem document = _playingDocuments[heard.Document];
         int block = heard.Block + delta;
-        if (block < document.Blocks.Count)
+        if (block < 0)
         {
-            await PlayFromAsync(document, Math.Max(block, 0));
+            DocumentItem? before = Documents.TakeWhile(item => item != document).LastOrDefault(item => item.HasText);
+            await (before is null ? PlayFromAsync(document, 0) : PlayFromAsync(before, before.Blocks.Count - 1));
+        }
+        else if (block < document.Blocks.Count)
+        {
+            await PlayFromAsync(document, block);
+        }
+        else if (heard.Document + 1 < _playingDocuments.Count)
+        {
+            await PlayFromAsync(_playingDocuments[heard.Document + 1], 0);
         }
     }
 
@@ -1107,16 +1174,18 @@ public partial class MainViewModel : ObservableObject
         StopPlayback();
         var cancellation = new CancellationTokenSource();
         _playbackCancellation = cancellation;
+        _playingDocuments.Add(document);
+        _playingDocuments.AddRange(ReadyDocumentsAfter(document));
+        var first = new PlaybackParagraph(0, block);
         SpeechPlayback playback = SpeechPlayback.Start(
-            [document.Blocks], new PlaybackParagraph(0, block), _providerFor, voice, new VoiceSettings(Rate, Pitch),
+            _playingDocuments.Select(item => item.Blocks), first, _providerFor, voice, new VoiceSettings(Rate, Pitch),
             cancellation.Token);
         _playback = playback;
-        _playingDocument = document;
         IsPlaying = true;
-        ShowTimeRemaining(block);
+        ShowTimeRemaining(first);
 
         // Lit before first audio, so a click is answered at once.
-        Heard = new HeardText(document, block, 0, 0);
+        ShowHeard(first, word: null);
         if (_player is null)
         {
             _player = _createPlayer();
@@ -1133,16 +1202,17 @@ public partial class MainViewModel : ObservableObject
         {
             // Stopped, or replaced by next or previous.
         }
-        catch (Exception) when (_isShutDown)
+        catch (VoiceFailedException) when (_isShutDown)
         {
             // The window closed and disposed the engine mid-synthesis; nothing is left to play to.
         }
-        catch (Exception ex)
+        catch (VoiceFailedException ex)
         {
-            // The engine failing on one voice (a broken third-party install, say) must not end the
-            // session; the user can pick another voice. The message bar errors are a later task.
+            // One voice failing (a broken third-party install, say) must not end the session; the user
+            // can pick another voice. Playback itself ends once the audio already made has played.
             AppLog.LogError("PlayFromAsync", ex);
-            ErrorReported?.Invoke(this, string.Format(AppStrings.Get("PreviewFailedFormat"), voice.Name));
+            _hadProblems = true;
+            PlaybackVoiceFailed?.Invoke(this, ex.Voice);
         }
     }
 
@@ -1188,18 +1258,30 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // Heard changes only when the word or paragraph does, so the pane isn't redrawn on every tick.
     private void OnPlayerPositionChanged(object? sender, EventArgs e)
     {
-        if (_playbackStream is not PlaybackStream stream || _player is null || _playingDocument is not DocumentItem document)
+        if (_playbackStream is not PlaybackStream stream || _player is null)
         {
             return;
         }
 
         long position = _player.SamplePosition;
         PlaybackParagraph paragraph = stream.ParagraphAt(position);
-        ShowTimeRemaining(paragraph.Block);
-        PlaybackWord? word = stream.WordAt(position);
+        ShowTimeRemaining(paragraph);
+        ShowHeard(paragraph, stream.WordAt(position));
+    }
+
+    // Heard changes only when the word or paragraph does, so the pane isn't redrawn on every tick. When
+    // playback moves into another document the list selection follows it, so the text pane shows what
+    // is read (Gavin 2026-10-29); only then, so a document the user selects while playing stays shown.
+    private void ShowHeard(PlaybackParagraph paragraph, PlaybackWord? word)
+    {
+        DocumentItem document = _playingDocuments[paragraph.Document];
+        if (Heard?.Document != document)
+        {
+            SelectedDocument = document;
+        }
+
         Heard = new HeardText(document, paragraph.Block, word?.Start ?? 0, word?.Length ?? 0);
     }
 
@@ -1214,19 +1296,32 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // DurationEstimate over the blocks not yet heard, the paragraph heard included, at the timing the
-    // estimates last applied: after a voice or speed change, the new one's (Gavin 2026-10-29).
-    private void ShowTimeRemaining(int fromBlock)
+    // DurationEstimate over the blocks not yet heard, the paragraph heard included and the documents
+    // queued after it, at the timing the estimates last applied: after a voice or speed change, the new
+    // one's (Gavin 2026-10-29).
+    private void ShowTimeRemaining(PlaybackParagraph from)
     {
-        if (_playingDocument is not DocumentItem document || fromBlock == _remainingFromBlock)
+        if (_playingDocuments.Count == 0 || from == _remainingFrom)
         {
             return;
         }
 
-        _remainingFromBlock = fromBlock;
+        _remainingFrom = from;
+        IEnumerable<DocumentBlock> blocks = _playingDocuments[from.Document].Blocks.Skip(from.Block)
+            .Concat(_playingDocuments.Skip(from.Document + 1).SelectMany(item => item.Blocks));
         TimeRemaining = _appliedTiming is VoiceTiming timing
-            ? DurationEstimate.Of(Segmenter.Split(document.Blocks.Skip(fromBlock)), timing)
+            ? DurationEstimate.Of(Segmenter.Split(blocks), timing)
             : null;
+    }
+
+    // After the timing or the documents queued change: worked out again from the same paragraph.
+    private void RefreshTimeRemaining()
+    {
+        if (_remainingFrom is PlaybackParagraph from)
+        {
+            _remainingFrom = null;
+            ShowTimeRemaining(from);
+        }
     }
 
     // From MainWindow's Closed handler, before it disposes the engines: closing stops playback

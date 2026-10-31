@@ -56,6 +56,10 @@ public sealed partial class MainWindow : Window
     private int? _followedBlock;
     private long _userScrolledAt = -FollowPauseMilliseconds;
 
+    // When _followedBlock was brought into view. Within a paragraph the word is kept in view only if the
+    // user hasn't scrolled since: after a scroll, following resumes at the next paragraph, as decided.
+    private long _followedAt;
+
     // The block last clicked in the pane and when, so the second click of a double-click (which
     // selects a word) doesn't restart the playback its first click started.
     private readonly long _doubleClickMilliseconds = new UISettings().DoubleClickTime;
@@ -90,7 +94,8 @@ public sealed partial class MainWindow : Window
         PreviewScrollViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PreviewScrollViewer_PointerPressed), true);
         PreviewScrollViewer.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(PreviewScrollViewer_KeyDown), true);
 
-        ViewModel.ErrorReported += (_, message) => ShowError(message);
+        ViewModel.PlaybackVoiceFailed += (_, voice) =>
+            ShowError(string.Format(ResourceLoader.GetString("PlaybackFailedFormat"), voice.Name));
         ViewModel.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(MainViewModel.SkippedItems))
@@ -253,11 +258,11 @@ public sealed partial class MainWindow : Window
 
     // Only a save the user asked for directly, never the save-then-close path, where a Store dialog
     // would hold the closing window open. And only a clean one: a document that couldn't be read
-    // or a file skipped means this session let the user down, and the Store prompt must never reach
-    // them then (MainViewModel.HasLoadProblems).
+    // or a voice that failed means this session let the user down, and the Store prompt must never reach
+    // them then (MainViewModel.HadProblemsThisSession).
     private async Task SaveThenOfferRatingAsync()
     {
-        bool hadProblems = ViewModel.HasLoadProblems();
+        bool hadProblems = ViewModel.HadProblemsThisSession();
         if (await SaveAsync() && !hadProblems)
         {
             await RatingPrompt.RequestOnceAsync(this);
@@ -691,11 +696,37 @@ public sealed partial class MainWindow : Window
             Light(block, playing);
         }
 
-        if (playing.Block != _followedBlock
-            && Environment.TickCount64 - _userScrolledAt > FollowPauseMilliseconds)
+        if (Environment.TickCount64 - _userScrolledAt <= FollowPauseMilliseconds)
+        {
+            return;
+        }
+
+        if (playing.Block != _followedBlock)
         {
             _followedBlock = playing.Block;
+            _followedAt = Environment.TickCount64;
             BringBlockIntoView(playing.Block);
+        }
+        else if (block is not null && playing.WordLength > 0 && _userScrolledAt < _followedAt)
+        {
+            KeepWordInView((TextBlock)block.Child, playing);
+        }
+    }
+
+    // In a paragraph taller than the pane (a narrow window, a 1500-character paragraph), the word read
+    // would run off its bottom: once it does, its line goes to the top of the pane, as the block's did.
+    private void KeepWordInView(TextBlock text, HeardText heard)
+    {
+        if (text.ContentStart.GetPositionAtOffset(heard.WordStart, LogicalDirection.Forward) is not TextPointer start)
+        {
+            return;
+        }
+
+        Windows.Foundation.Rect word = text.TransformToVisual(PreviewScrollViewer)
+            .TransformBounds(start.GetCharacterRect(LogicalDirection.Forward));
+        if (word.Top < 0 || word.Bottom > PreviewScrollViewer.ViewportHeight)
+        {
+            PreviewScrollViewer.ChangeView(null, PreviewScrollViewer.VerticalOffset + word.Top, null);
         }
     }
 
@@ -803,9 +834,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // Undo works wherever focus is, not only in the list, and so does Enter for Save (spec §0.3).
-    // Enter is left alone on a button, a combo box or a block of the text pane, which act on it
-    // themselves (it would start playing and a save at once), and while a dialog, menu or drop-down is open.
+    // Undo works wherever focus is, not only in the list, and so do Enter for Save (spec §0.3) and Space
+    // for Play and Pause, each where no focused element uses the key itself (WindowKeys).
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
@@ -815,13 +845,30 @@ public sealed partial class MainWindow : Window
             ViewModel.Undo();
             e.Handled = true;
         }
-        else if (e.Key == VirtualKey.Enter
-            && e.OriginalSource is not (ButtonBase or ComboBox)
-            && !IsFocusedBlock(e.OriginalSource)
-            && VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Count == 0)
+        else if (e.Key == VirtualKey.Enter && WindowKeys.EnterSaves(KeySourceOf(e.OriginalSource), IsPopupOpen()))
         {
             e.Handled = true;
             _ = SaveThenOfferRatingAsync();
         }
+        else if (e.Key == VirtualKey.Space && WindowKeys.SpacePlays(KeySourceOf(e.OriginalSource), IsPopupOpen()))
+        {
+            // Held down, it repeats; one press is one toggle.
+            e.Handled = true;
+            if (!e.KeyStatus.WasKeyDown)
+            {
+                _ = ViewModel.PlayOrPauseAsync();
+            }
+        }
     }
+
+    private KeySource KeySourceOf(object source) => source switch
+    {
+        ButtonBase or SplitButton => KeySource.Button,
+        ComboBox => KeySource.ComboBox,
+        SelectorItem or ListViewBase => KeySource.ListItem,
+        _ when IsFocusedBlock(source) => KeySource.PaneBlock,
+        _ => KeySource.Other,
+    };
+
+    private bool IsPopupOpen() => VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Count > 0;
 }

@@ -68,8 +68,8 @@ public sealed class SpeechPlayback
         next = (start, 0);
     }
 
-    // Completes when playback has ended; faults if a segment's synthesis failed, after the audio
-    // already queued has played; cancelled after a Stop.
+    // Completes when playback has ended; faults with VoiceFailedException as soon as a segment's
+    // synthesis fails, while the audio already queued plays on to the stream's end; cancelled after a Stop.
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     internal bool IsCancelled => cancellationToken.IsCancellationRequested;
@@ -259,6 +259,11 @@ public sealed class SpeechPlayback
                 catch (OperationCanceledException) when (item.IsDropped && !IsCancelled)
                 {
                     // Dropped by a voice change mid-synthesis; the loop carries on from the next paragraph.
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Whatever a third-party voice throws, wrapped so the caller can name it.
+                    throw new VoiceFailedException(item.Voice, ex);
                 }
                 finally
                 {

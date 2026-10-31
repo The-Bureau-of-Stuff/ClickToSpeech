@@ -432,7 +432,7 @@
                                 <Button
                                     x:Name="PlayButton"
                                     MinWidth="44"
-                                    ToolTipService.ToolTip="{x:Bind ViewModel.PlayButtonText, Mode=OneWay}"
+                                    ToolTipService.ToolTip="{x:Bind ViewModel.PlayButtonToolTip, Mode=OneWay}"
                                     AutomationProperties.Name="{x:Bind ViewModel.PlayButtonText, Mode=OneWay}"
                                     IsEnabled="{x:Bind ViewModel.CanPlay, Mode=OneWay}"
                                     Click="PlayButton_Click">

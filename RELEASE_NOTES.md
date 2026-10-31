@@ -3,6 +3,22 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.20 — unreleased
+
+### Improvements
+
+- Selecting a file the app doesn't read, such as a picture, no longer stops the app from asking for a rating after a save. A document it couldn't read, or a voice that failed, still does.
+
+## 0.7.19 — unreleased
+
+### Improvements
+
+- Reading aloud carries on down the Documents list, one document after another in the list's order, and selects each as it reaches it. Next and previous paragraph cross from one document to the next. Documents added while reading are read after the others; reordering the list, Undo, or removing a document still to be read stops reading.
+- Space plays and pauses, except where Space already does something (a button, a list, a drop-down). The Play button's tooltip says so.
+- In a paragraph taller than the text pane, the word being read stays in view.
+- A voice that fails while reading is named in the message bar, and the right voice is named even if you changed voice while reading.
+- The right-click menu now reads "Convert to audio or read aloud".
+
 ## 0.7.18 — unreleased
 
 ### Improvements

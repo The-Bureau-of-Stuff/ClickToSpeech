@@ -51,7 +51,7 @@ namespace
 
         // Static fallback shown before GetTitle runs; GetTitle overrides with the live title
         // once Explorer actually invokes this handler (same fixed wording either way).
-        RETURN_IF_WIN32_ERROR(SetStringValue(verbKey.get(), nullptr, L"Convert to audio"));
+        RETURN_IF_WIN32_ERROR(SetStringValue(verbKey.get(), nullptr, L"Convert to audio or read aloud"));
         RETURN_IF_WIN32_ERROR(SetStringValue(verbKey.get(), L"ExplorerCommandHandler", CLSID_ExplorerCommandHandlerString));
 
         return S_OK;

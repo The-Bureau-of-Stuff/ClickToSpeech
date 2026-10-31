@@ -239,8 +239,9 @@ namespace
 IFACEMETHODIMP ExplorerCommandHandler::GetTitle(IShellItemArray* /*items*/, PWSTR* name)
 {
     // Fixed wording for any selection count (spec §4.1) — converting one document and several
-    // is the same verb, unlike ClickTo: PDF's Convert/Combine.
-    return SHStrDupW(L"Convert to audio", name);
+    // is the same verb, unlike ClickTo: PDF's Convert/Combine. Names both jobs, as the app reads
+    // aloud too (Gavin 2026-10-30). Registration.cpp's fallback has the same text.
+    return SHStrDupW(L"Convert to audio or read aloud", name);
 }
 
 IFACEMETHODIMP ExplorerCommandHandler::GetIcon(IShellItemArray* /*items*/, PWSTR* icon)

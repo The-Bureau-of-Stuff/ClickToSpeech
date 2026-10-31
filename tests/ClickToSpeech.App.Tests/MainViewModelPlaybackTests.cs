@@ -25,6 +25,12 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         new(BlockKind.Paragraph, "Paragraph four."),
     ];
 
+    private static readonly IReadOnlyList<DocumentBlock> AlphaDocument =
+        [new(BlockKind.Paragraph, "Alpha one."), new(BlockKind.Paragraph, "Alpha two.")];
+
+    private static readonly IReadOnlyList<DocumentBlock> BravoDocument =
+        [new(BlockKind.Paragraph, "Bravo one."), new(BlockKind.Paragraph, "Bravo two.")];
+
     private readonly FakeProvider provider = new();
     private readonly FakePlayer player = new();
     private readonly string folder = Directory.CreateTempSubdirectory("ClickToSpeechPlaybackTests").FullName;
@@ -137,7 +143,7 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.Equal("Paragraph one.", heard[0].Paragraph);
     });
 
-    // Past the last paragraph is the next document's first, which the carry-on task adds.
+    // On the last paragraph of the last document there is nowhere to go.
     [Fact]
     public void NextParagraph_OnTheLast_LeavesPlaybackAlone() => SingleThreadContext.Run(async () =>
     {
@@ -168,13 +174,14 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.Equal(0, await player.Streams[0].ReadAsync(new short[100], CancellationToken.None).WaitAsync(Timeout));
     });
 
+    // A document above the one Play started on was never going to be played.
     [Fact]
-    public void RemoveSelected_AnotherDocument_PlaysOn() => SingleThreadContext.Run(async () =>
+    public void RemoveSelected_ADocumentBeforeThePlayingOne_PlaysOn() => SingleThreadContext.Run(async () =>
     {
         MainViewModel viewModel = CreateViewModel(FourParagraphs);
         var other = new DocumentItem("other.txt");
         other.ApplyText(FourParagraphs);
-        viewModel.Documents.Add(other);
+        viewModel.Documents.Insert(0, other);
         _ = viewModel.PlayOrPauseAsync();
         await WaitUntilAsync(() => player.Streams.Count == 1);
 
@@ -182,6 +189,221 @@ public sealed class MainViewModelPlaybackTests : IDisposable
 
         Assert.True(viewModel.IsPlaying);
         Assert.Equal(0, player.StopCount);
+    });
+
+    // One further down is queued to play next, and the engine can't take it back.
+    [Fact]
+    public void RemoveSelected_ADocumentStillToPlay_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.RemoveSelected([viewModel.Documents[1]]);
+
+        Assert.False(viewModel.IsPlaying);
+        Assert.Equal(1, player.StopCount);
+    });
+
+    // Playback carries on down the list in its order, passing over a row that couldn't be read, as a
+    // one-file save does (Gavin 2026-10-29).
+    [Fact]
+    public void Play_CarriesOnDownTheListPassingOverUnreadableRows() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, null, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[0]);
+
+        Assert.Equal(
+            ["Alpha one.", "Alpha two.", "Bravo one.", "Bravo two."], heard.Select(call => call.Paragraph).Distinct());
+        Assert.Equal([viewModel.Documents[0], viewModel.Documents[2]], viewModel.DocumentsToConvert());
+    });
+
+    // Play on a later document starts there and doesn't go back to the ones above it.
+    [Fact]
+    public void Play_FromALaterDocument_LeavesTheOnesAboveIt() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        viewModel.SelectedDocument = viewModel.Documents[1];
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[0]);
+
+        Assert.Equal(["Bravo one.", "Bravo two."], heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    // Documents added while playing join the end of what will be played (Gavin 2026-10-29).
+    [Fact]
+    public void AddFiles_WhilePlaying_IsPlayedAfterTheOthers() => SingleThreadContext.Run(async () =>
+    {
+        string path = Path.Combine(folder, "added.txt");
+        File.WriteAllText(path, "An added paragraph.");
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        await viewModel.AddFilesAsync([path], []);
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[0]);
+
+        Assert.Equal(
+            ["Alpha one.", "Alpha two.", "Bravo one.", "Bravo two.", "An added paragraph."],
+            heard.Select(call => call.Paragraph).Distinct());
+    });
+
+    // When the player moves into the next document the list selection follows, so the text pane shows
+    // what is being read (Gavin 2026-10-29).
+    [Fact]
+    public void Heard_InTheNextDocument_SelectsIt() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        long bravo = ClipStart(await ReadToEndAsync(player.Streams[0]), "Bravo one.");
+        Assert.Same(viewModel.Documents[0], viewModel.SelectedDocument);
+
+        HeardText? heard = HeardAt(viewModel, bravo);
+
+        Assert.Equal(new HeardText(viewModel.Documents[1], 0, 0, 0), heard);
+        Assert.Same(viewModel.Documents[1], viewModel.SelectedDocument);
+    });
+
+    // A document the user selects while playing stays shown: only a move into another document selects.
+    [Fact]
+    public void Heard_WithinTheSameDocument_LeavesTheUsersSelection() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        long alphaTwo = ClipStart(await ReadToEndAsync(player.Streams[0]), "Alpha two.");
+
+        viewModel.SelectedDocument = viewModel.Documents[1];
+        HeardAt(viewModel, alphaTwo);
+
+        Assert.Same(viewModel.Documents[1], viewModel.SelectedDocument);
+    });
+
+    [Fact]
+    public void NextParagraph_OnADocumentsLast_PlaysTheNextDocumentsFirst() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        HeardAt(viewModel, ClipStart(await ReadToEndAsync(player.Streams[0]), "Alpha two."));
+
+        _ = viewModel.NextParagraphAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal(["Bravo one.", "Bravo two."], heard.Select(call => call.Paragraph).Distinct());
+        Assert.Same(viewModel.Documents[1], viewModel.SelectedDocument);
+    });
+
+    [Fact]
+    public void PreviousParagraph_OnADocumentsFirst_PlaysTheDocumentBeforesLast() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, null, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        HeardAt(viewModel, ClipStart(await ReadToEndAsync(player.Streams[0]), "Bravo one."));
+        Assert.Same(viewModel.Documents[2], viewModel.SelectedDocument);
+
+        _ = viewModel.PreviousParagraphAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 2);
+
+        List<FakeProvider.Call> heard = await HeardCallsAsync(player.Streams[1]);
+        Assert.Equal(["Alpha two.", "Bravo one.", "Bravo two."], heard.Select(call => call.Paragraph).Distinct());
+        Assert.Same(viewModel.Documents[0], viewModel.SelectedDocument);
+    });
+
+    // Reordering and Undo stop playback (Gavin 2026-10-29): it plays in the list's order.
+    [Fact]
+    public void ReverseOrder_WhilePlaying_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.ReverseOrder();
+
+        Assert.False(viewModel.IsPlaying);
+        Assert.Equal(1, player.StopCount);
+    });
+
+    [Fact]
+    public void MoveSelected_WhilePlaying_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.MoveSelected([viewModel.Documents[1]], -1);
+
+        Assert.False(viewModel.IsPlaying);
+    });
+
+    // An undo that puts a removed document back would otherwise leave it out of what plays.
+    [Fact]
+    public void Undo_WhilePlaying_StopsPlayback() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        viewModel.RemoveSelected([viewModel.Documents[1]]);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+
+        viewModel.Undo();
+
+        Assert.Equal(2, viewModel.Documents.Count);
+        Assert.False(viewModel.IsPlaying);
+    });
+
+    // A voice that fails reaches the window with its name, for the message bar, and playback ends.
+    [Fact]
+    public void Play_WithAVoiceThatFails_ReportsThatVoice() => SingleThreadContext.Run(async () =>
+    {
+        provider.Ready = voice => voice == Mark ? Task.FromException(new InvalidOperationException("broken")) : Task.CompletedTask;
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        viewModel.SelectedVoice = viewModel.Voices.Single(option => option.Voice == Mark);
+        var failed = new List<Voice>();
+        viewModel.PlaybackVoiceFailed += (_, voice) => failed.Add(voice);
+
+        await viewModel.PlayOrPauseAsync().WaitAsync(Timeout);
+
+        Assert.Equal([Mark], failed);
+        Assert.False(viewModel.IsPlaying);
+        Assert.Empty(player.Streams);
+    });
+
+    // Any error other than a skipped file holds the rating prompt back (Gavin 2026-10-31).
+    [Fact]
+    public void Play_WithAVoiceThatFails_HoldsBackTheRatingPrompt() => SingleThreadContext.Run(async () =>
+    {
+        provider.Ready = voice => voice == Mark ? Task.FromException(new InvalidOperationException("broken")) : Task.CompletedTask;
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        viewModel.SelectedVoice = viewModel.Voices.Single(option => option.Voice == Mark);
+        Assert.False(viewModel.HadProblemsThisSession());
+
+        await viewModel.PlayOrPauseAsync().WaitAsync(Timeout);
+
+        Assert.True(viewModel.HadProblemsThisSession());
+    });
+
+    // Time remaining runs to the end of the last document queued, not of the one heard.
+    [Fact]
+    public void TimeRemaining_CountsTheDocumentsStillToPlay() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument, BravoDocument);
+        await WaitUntilAsync(() => viewModel.Documents[1].EstimatedDuration is not null);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        TimeSpan both = viewModel.TimeRemaining!.Value;
+
+        HeardAt(viewModel, ClipStart(await ReadToEndAsync(player.Streams[0]), "Bravo one."));
+
+        Assert.Equal(viewModel.Documents[1].EstimatedDuration, viewModel.TimeRemaining);
+        Assert.True(both > viewModel.Documents[1].EstimatedDuration!.Value * 1.9, $"{both} covers one document only.");
     });
 
     [Fact]
@@ -297,8 +519,9 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.Equal(531, longParagraph.Length);
         Assert.Equal(30, shortParagraph.Length);
         provider.ClipLengthFor = ssml => ssml.Length > 500 ? 16000 * 531 / 5 : FakeProvider.ClipLength;
-        MainViewModel viewModel = CreateViewModel(
-            [new(BlockKind.Paragraph, longParagraph), new(BlockKind.Paragraph, shortParagraph)]);
+        IReadOnlyList<DocumentBlock> blocks =
+            [new(BlockKind.Paragraph, longParagraph), new(BlockKind.Paragraph, shortParagraph)];
+        MainViewModel viewModel = CreateViewModel(blocks);
         await WaitUntilAsync(() => viewModel.Documents[0].EstimatedDuration is not null);
 
         _ = viewModel.PlayOrPauseAsync();
@@ -432,17 +655,30 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         return start;
     }
 
-    // The voice is chosen after the document has text, as at launch, so the estimate is timed on it.
-    private MainViewModel CreateViewModel(IReadOnlyList<DocumentBlock> blocks)
+    // The voice is chosen after the documents have text, as at launch, so the estimate is timed on them.
+    // A null document is a row that couldn't be read. The first is selected.
+    private MainViewModel CreateViewModel(params IReadOnlyList<DocumentBlock>?[] documents)
     {
         var viewModel = new MainViewModel(null!, null!, _ => provider, () => player)
         {
             Voices = [new VoiceOption(Zira), new VoiceOption(Mark), new VoiceOption(David)],
         };
-        var document = new DocumentItem("document.txt");
-        document.ApplyText(blocks);
-        viewModel.Documents.Add(document);
-        viewModel.SelectedDocument = document;
+        for (int index = 0; index < documents.Length; index++)
+        {
+            var document = new DocumentItem($"document{index}.txt");
+            if (documents[index] is IReadOnlyList<DocumentBlock> blocks)
+            {
+                document.ApplyText(blocks);
+            }
+            else
+            {
+                document.ApplyError("Unreadable.");
+            }
+
+            viewModel.Documents.Add(document);
+        }
+
+        viewModel.SelectedDocument = viewModel.Documents[0];
         viewModel.SelectedVoice = viewModel.Voices[0];
         return viewModel;
     }

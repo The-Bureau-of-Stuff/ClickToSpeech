@@ -99,8 +99,14 @@ items exist **only in ClickTo: PDF today**, so they will not appear in a port fr
   install and links to `ms-windows-store://assoc/?FileExt=<ext>`.
 - **Diagnostics**: a daily log, newest 14 kept, never sent anywhere; an unhandled-exception
   handler that keeps the window alive; About → Open logs folder.
-- **Rating prompt**: `RatingPrompt.RequestOnceAsync` only after a save the user started that had
-  no errors and no skipped files.
+- **Rating prompt**: `RatingPrompt.RequestOnceAsync` only after a save the user started, and
+  only in a session with no errors. A skipped file of a type the app doesn't read is not an error
+  (Gavin 2026-10-31, replacing the 2026-10-29 rule that counted it), and nor is one skipped as
+  already added. A document of a supported type that couldn't be read, or a voice that failed
+  while reading aloud, holds the prompt back for the rest of the session
+  (`MainViewModel.HadProblemsThisSession`). A dropped item with no path on disk counts only if it
+  is a supported type. The voice failure and the dropped-item rule were confirmed by Gavin on
+  2026-10-31.
 - **Localization from the first button**: every user-facing string — tooltips and
   `AutomationProperties.Name` included — in `Strings/en-us/Resources.resw`, with
   `<PRIResource Include="Strings\**\*.resw" />` in the csproj, which is not there by default.
@@ -157,9 +163,9 @@ offline. The synthesiser is right there; nothing exposes it to a file.
 
 ## 2. Product definition
 
-Select one or more documents in File Explorer → right-click → **Convert to audio** → a window
-opens listing them in order with estimated durations and a voice picker → preview a paragraph →
-Save as MP3, M4A or WAV.
+Select one or more documents in File Explorer → right-click → **Convert to audio or read aloud** →
+a window opens listing them in order with estimated durations and a voice picker → listen to them
+read aloud in the window, or save them as MP3, M4A or WAV.
 
 **The honest divergence from the family:** text documents have no meaningful thumbnails, so
 this app's main surface is an **ordered list with a text preview pane**, not the photo grid
@@ -217,12 +223,15 @@ exe name, new title, new extension table.
 
 **Supported extensions:** `.txt .md .rtf .docx .pdf .epub` *(see §4.2 for which are v1)*
 
-**Title** (`GetTitle`): **Convert to audio**, for any selection count. Slideshow's extension
-already uses a fixed title; PDF's switches between Convert and Combine.
+**Title** (`GetTitle`): **Convert to audio or read aloud**, for any selection count, and the
+same in `Registration.cpp`'s fallback. Slideshow's extension already uses a fixed title; PDF's
+switches between Convert and Combine. It was "Convert to audio" until Read aloud (§4.5) shipped;
+Gavin approved the new text on 2026-10-30. One menu item naming both jobs, not a second verb: a
+"Read aloud" verb that opens the app and starts playing is deferred (§8).
 
 **Visibility** comes from Slideshow's `FolderMayContainSupportedFile`, a bounded scan of a
 folder's first 100 entries. PDF's version shows the verb on *every* folder, which would offer
-"Convert to audio" on folders with no documents in them. **Invoke** and the `--list` /
+it on folders with no documents in them. **Invoke** and the `--list` /
 `--skipped` temp-file contract are the same in both siblings.
 
 ### 4.2 Text extraction (`ClickToSpeech.Core`)
@@ -407,8 +416,9 @@ installed is licensed to the user.
   then Windows' own default voice (`SpeechSynthesizer.DefaultVoice`), then the first listed.
 - **Engines are tagged "Windows" (OneCore) and "Desktop" (SAPI5)**, after the "Desktop" Microsoft
   puts in its own SAPI5 voice names, so the tag carries no jargon.
-- **Calls are serialised per engine.** Preview, the estimate's timing run and conversion share
-  one synthesiser per engine, and each call sets voice and rate before speaking.
+- **Calls are serialised per engine.** Read aloud, the estimate's timing run and conversion share
+  one synthesiser per engine, and each call sets voice and rate before speaking. So Save stops
+  Read aloud before it synthesises (§4.5).
 
 ### 4.4 Synthesis pipeline
 
@@ -466,14 +476,17 @@ Single window.
 format, extracted word count, **estimated duration at the current voice and rate**. Multiple
 documents can be converted to one continuous file or one file each.
 
-**Preview pane** — the extracted text of the selected document, scrollable, read-only. Not
-decoration: it is the user's only chance to catch a bad extraction before spending ten minutes
-on synthesis.
+**Preview pane** (the text pane) — the extracted text of the selected document, scrollable,
+read-only. Not decoration: it is the user's only chance to catch a bad extraction before spending
+ten minutes on synthesis. While reading aloud it lights the paragraph and the word being read.
 
 **Voice panel** — merged voice list with language and engine tag, rate slider, pitch slider,
-and a **Preview** button that speaks the first paragraph of the selected document with the
-current settings. Preview must be instant; never make someone convert a whole document to find
-out they dislike the voice.
+and the **Read aloud** player: Play / Pause, Stop, previous and next paragraph, and the time
+remaining. It reads the documents in the window with the current settings, and first audio must
+be instant (§5); never make someone convert a whole document to find out they dislike the voice.
+Until 0.7.15 this was a **Preview** button that spoke the selected document's first paragraph;
+Read aloud replaced it (Gavin 2026-10-29), so the app is something to listen with as well as a
+converter.
 
 **Runtime estimate** — total estimated audio duration, updating live with rate changes. The
 same "make the consequence visible" idea as ClickTo: Slideshow's runtime bar.
@@ -499,7 +512,8 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   1.5×. Against full renders of the 3 000-word test document it ran long by 1.3–1.7% (Zira, both
   engines, 1×) and 3.7–3.8% (David, both engines, 0.7× and 1.5×). Timings are cached per voice
   and rate for the session, and a rate change re-times after the slider rests for 250 ms.
-- **Preview starts on the first sentence** (changed in 0.7.12). Until 0.7.11 it synthesised the
+- **Preview starts on the first sentence** (changed in 0.7.12; Preview is now Read aloud, which
+  starts the paragraph it plays first the same way). Until 0.7.11 it synthesised the
   whole first paragraph, then played it from memory; RHVoice Bdl's first preview then took 919 ms
   to start. Now the first sentence is synthesised alone and plays at once, and the rest of the
   paragraph is synthesised as one piece behind it and streamed to `MediaPlayer` through a
@@ -553,6 +567,49 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
 - **Enter saves** from anywhere except a button or combo box, which act on Enter themselves, and
   while a dialog, menu or drop-down is open.
 
+**Decided for Read aloud** (Gavin 2026-10-29 and 2026-10-30, built in 0.7.15–0.7.19):
+
+- **It replaces Preview.** Play starts at the first paragraph of the selected document (or the
+  first document with text) and **carries on down the Documents list** in its order, passing over
+  rows that can't be read: what a one-file save would hold. The list selection follows into each
+  document, so the text pane shows what is read. The app never plays on launch.
+- **Play / Pause / Stop.** Pause is the resume; Stop cancels synthesis as well as the sound, and
+  Play after it starts again (no resume point). **Space** plays and pauses from anywhere except a
+  control that uses Space itself (a button, a combo box, the list, a focused paragraph) and while
+  a dialog, menu or drop-down is open; the Play button's tooltip names it. No media keys or system
+  media controls in 1.0 (§8).
+- **Previous and next paragraph** count from the paragraph heard and cross from one document to
+  the next. No seek bar. **A click on a paragraph**, or Enter or Space on a focused one, plays
+  from it at once, playing or not; a double-click to select a word starts it once.
+- **The paragraph and the word being read are lit**, the word from the engines' own word timings
+  (`docs/read-aloud-word-timings-spike.md`); a voice that reports none lights the paragraph only.
+  The pane follows like turning a page: the paragraph read is brought to the top when it isn't all
+  in view, and in a paragraph taller than the pane the word's line is brought to the top when the
+  word runs off the bottom. Following waits 5 s after the user scrolls the pane, then resumes at
+  the next paragraph.
+- **Synthesis runs a bounded look-ahead** (`SpeechPlayback.LookAhead`, 3 segments), never the
+  whole document, so memory stays flat on a long PDF. The first paragraph played starts on its
+  first sentence alone, as Preview did, which keeps first audio inside §5's 800 ms. Joins and the
+  rate are the saved file's (`SegmentJoiner`, `SpeechConverter.RateFor`), so listening sounds like
+  the file.
+- **A voice, speed or pitch change while playing applies from the next paragraph.** A change to a
+  voice on the other engine starts a new stream at its sample rate in the pause between
+  paragraphs; it is not resampled.
+- **Time remaining** ("about 12 min left") is the length estimate over what is left: from the
+  paragraph heard to the end of the last document queued.
+- **Documents added while playing join the end** of what plays, once read. Reordering, Undo, and
+  removing a document that is playing or still to play stop playback; Save stops it and then
+  saves (Save is never disabled for it). Minimised it plays on; closing the window stops it.
+- **Removing a document higher up the list than the one Play started on leaves reading going**:
+  it was never going to be read (Gavin 2026-10-31).
+- **Space doesn't play or pause** with focus on a button (the Sort split button included), a
+  drop-down, the Documents list or a focused paragraph, or while a menu or dialog is open; it
+  does everywhere else, the sliders and the text pane included (Gavin 2026-10-31).
+- **A voice that fails while playing** is named in the message bar's error row ("Bdl couldn't
+  speak. Try another voice; …") as soon as it fails; the audio already made plays to its end and
+  playback stops. The session goes on and another voice can be picked. Closing mid-synthesis says
+  nothing.
+
 ---
 
 ## 5. Performance requirements
@@ -564,7 +621,7 @@ Test set: **a 40-page PDF (~15 000 words)** and a 3 000-word `.docx`.
 | Window visible after invoke | < 500 ms |
 | Text extracted and previewed, 40-page PDF | < 3 s (with a text layer; a scan takes about 0.5 s a page) |
 | Voice list enumerated (both engines) | < 1 s |
-| Preview playback starts | < 800 ms |
+| Read aloud: first audio after Play or a click on a paragraph | < 800 ms |
 | Full synthesis, 15 000 words (~100 min audio) | ≥ 4× realtime (under 25 min) |
 | Peak memory | < 500 MB |
 
@@ -612,7 +669,7 @@ fix now.
 
 **M3 — WinUI 3 shell.**
 Document list, preview pane, voice panel with instant preview, runtime estimate. Launched
-manually with file paths.
+manually with file paths. (Preview became Read aloud after M4: §4.5's "Decided for Read aloud".)
 
 **M4 — Save flow.**
 Options expander, output naming, per-segment progress with time estimate, cancellation,
@@ -631,10 +688,10 @@ don't sandbox a `runFullTrust` app.
 
 ## 7. Acceptance criteria
 
-- [x] Selecting supported documents shows **Convert to audio** in the Win11 main context menu (0.7.7: 4 supported files and a .jpg selected, the 4 loaded and the .jpg shown as skipped, 2026-10-27; shell extension unchanged since 2026-10-21)
+- [x] Selecting supported documents shows **Convert to audio or read aloud** in the Win11 main context menu (installed 0.7.20 passed Gavin's testing, 2026-10-31. Passed as "Convert to audio" on 0.7.7: 4 supported files and a .jpg selected, the 4 loaded and the .jpg shown as skipped, 2026-10-27; shell extension unchanged since 2026-10-21)
 - [x] Both voice engines enumerate, merge without duplicates, and are tagged by engine (0.7.11 Core: OneCore 8 voices in 375 ms, SAPI5 3 in 51 ms, merged to 8 with no duplicate, each carrying its engine; every SAPI5 voice here has a OneCore twin, so no "Desktop" row shows, 2026-10-28)
 - [x] A user-installed third-party SAPI5 voice appears in the list without app changes (0.7.11: Gavin installed RHVoice 1.18.1, 64- and 32-bit, with voices Bdl, Slt and Clb, and they showed as "English (United States) · Desktop", Microsoft's voices still once each as "Windows", 2026-10-28. RHVoice registers no per-voice token, only a token enumerator, `Speech\Voices\TokenEnums\RHVoice`, a harder case than a static token. In the app, Bdl previewed, and saved a 3 000-word .docx that decoded whole, 24:08, 2026-10-28)
-- [x] Voice preview plays within the §5 budget and reflects rate and pitch changes (0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. On 0.7.11 RHVoice Bdl's first preview took 919 ms; 0.7.12 plays from the first sentence, and installed it started in 232 ms, then 163-198 ms, Zira 169-207 ms, 1.8x 504 ms, with Stop and restart working, 2026-10-28)
+- [ ] Read aloud starts within the §5 budget for Zira and RHVoice Bdl, and reflects rate and pitch changes from the next paragraph (to re-walk against the player, which replaced Preview in 0.7.15. Preview passed: 0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. On 0.7.11 RHVoice Bdl's first preview took 919 ms; 0.7.12 plays from the first sentence, and installed it started in 232 ms, then 163-198 ms, Zira 169-207 ms, 1.8x 504 ms, with Stop and restart working, 2026-10-28)
 - [x] Estimated duration is within 10% of the produced audio's actual length (0.7.11 Core, the app's estimate method against Windows' reported length: 3 000-word .docx -0.7% Zira 1x MP3, -0.6% David Desktop 1x MP3, -1.1% Catherine 1.5x M4A, -1.3% Zira Desktop 0.7x WAV; 15 000-word PDF +0.7%; short .md +1.2%; RHVoice -2.8% Bdl 1x, -3.2% Slt 1.5x, 2026-10-28. In the app, Bdl at 0.9x: "about 23 min" against a 24:08 MP3)
 - [x] Extracted text is shown before conversion for every supported format (0.7.11 app: .md checked by Gavin; .txt, .docx and the 41-page PDF each showed their paragraphs and headings in the text pane, the PDF with no header or page number, 2026-10-28)
 - [x] PDF extraction de-hyphenates across line breaks (0.7.11 Core, generated 41-page PDF: all 326 hyphenated line breaks came back as whole words, no "x- y" left, no false compounds, 2026-10-28; real corpus at M2)
@@ -644,7 +701,7 @@ don't sandbox a `runFullTrust` app.
 - [x] Multiple documents convert to one continuous file or one file each, as chosen (0.7.11 app, a .md and a .txt saved next to the documents: One file gave `Speech_2026-10-28.mp3`, 2:07.7; One per document with numbered names gave `01 …` 1:34.9 and `02 …` 0:31.7, 2026-10-28)
 - [x] Output metadata (title, artist, album) is populated and shows correctly on a phone (0.7.2 MP3 on Android, 2026-10-25)
 - [x] Conversion is cancellable within one segment and leaves no temp or partial files (0.7.11 app, 41-page PDF: Cancel at segment 3 of 248 cleared the progress row in 29-39 ms; saving next to the document, no file appeared; through the Save picker, its 0-byte file existed during conversion and was gone after; the package's TempState was empty after these cancels (checked by the hub), 2026-10-28)
-- [x] Source documents are byte-identical after every operation (0.7.11: .md, .txt, .docx, .pdf hashed before and after Core extraction, estimates, 7 conversions and 4 cancels, and the installed app's previews, 4 saves and 3 cancels, identical, 2026-10-28)
+- [x] Source documents are byte-identical after every operation (re-walked with Read aloud in place of the previews: installed 0.7.20 passed Gavin's testing, 2026-10-31. Passed on 0.7.11: .md, .txt, .docx, .pdf hashed before and after Core extraction, estimates, 7 conversions and 4 cancels, and the installed app's previews, 4 saves and 3 cancels, identical, 2026-10-28)
 - [x] A document with no extractable text is reported clearly, not as a silent audio file (0.7.11 app, whitespace-only .txt: row reads "Can't be read aloud", text pane "This document has no text to read aloud.", and both saves listed it as skipped and wrote no file for it, 2026-10-28)
 - [x] Package declares no network capability, and the code calls no networking API (0.7.11 manifest: `runFullTrust` only; no System.Net, sockets, WinHTTP/WinINet or Windows.Web in the source, Bureau.Common or shell extension; packages are PdfPig, OpenXml, System.Speech, MVVM Toolkit, WindowsAppSDK, WIL; URIs are handed to Windows only (ms-settings, Store page, mailto); Store rating dialog only when installed from the Store, 2026-10-28)
 - [ ] Passes Windows App Certification Kit
@@ -677,6 +734,9 @@ don't sandbox a `runFullTrust` app.
    shows two smaller faults: its visible title is dropped because it repeats as every page's
    running header, and its tagline is merged into the hidden text. Until then the preview pane
    is where the user sees it.
+9. **More ways into Read aloud** (Gavin 2026-10-29): a second right-click verb "Read aloud" that
+   opens the app and starts playing (1.0 has the one item "Convert to audio or read aloud", and
+   the app never plays on launch); media keys and the System Media Transport Controls.
 
 ---
 

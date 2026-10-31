@@ -115,6 +115,14 @@
   </data>
   <data name="PlayText" xml:space="preserve"><value>Play</value></data>
   <data name="PauseText" xml:space="preserve"><value>Pause</value></data>
+  <data name="PlayToolTip" xml:space="preserve">
+    <value>Play (Space)</value>
+    <comment>Space is the keyboard key that plays and pauses</comment>
+  </data>
+  <data name="PauseToolTip" xml:space="preserve">
+    <value>Pause (Space)</value>
+    <comment>Space is the keyboard key that plays and pauses</comment>
+  </data>
   <data name="StopButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Stop</value></data>
   <data name="StopButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Stop</value></data>
   <data name="PreviousParagraphButton.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip" xml:space="preserve"><value>Previous paragraph</value></data>
@@ -123,9 +131,9 @@
   <data name="NextParagraphButton.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve"><value>Next paragraph</value></data>
   <data name="TimeRemainingFormat" xml:space="preserve">
     <value>{0} left</value>
-    <comment>{0} = an Estimate* string, such as "about 12 min": what is left of the document being read aloud</comment>
+    <comment>{0} = an Estimate* string, such as "about 12 min": what is left to read aloud, to the end of the last document</comment>
   </data>
-  <data name="PreviewFailedFormat" xml:space="preserve">
+  <data name="PlaybackFailedFormat" xml:space="preserve">
     <value>{0} couldn't speak. Try another voice; if this one never works, reinstalling it may help.</value>
     <comment>{0} = voice name</comment>
   </data>

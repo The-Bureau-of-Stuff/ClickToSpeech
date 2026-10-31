@@ -102,7 +102,7 @@ public sealed class MainViewModelAddTests : IDisposable
 
     // Gavin 2026-10-29: adding a file twice loses the user nothing, so it mustn't cost the rating prompt.
     [Fact]
-    public void HasLoadProblems_OnlyRepeatsSkipped_IsFalse() => SingleThreadContext.Run(async () =>
+    public void HadProblems_OnlyRepeatsSkipped_IsFalse() => SingleThreadContext.Run(async () =>
     {
         string report = WriteText("report.txt");
         var viewModel = new MainViewModel(null!, null!);
@@ -111,11 +111,13 @@ public sealed class MainViewModelAddTests : IDisposable
         await viewModel.AddFilesAsync([report], []);
 
         Assert.NotEmpty(viewModel.SkippedItems);
-        Assert.False(viewModel.HasLoadProblems());
+        Assert.False(viewModel.HadProblemsThisSession());
     });
 
+    // Gavin 2026-10-31: rejecting a file the app doesn't read is not an error. Replaces the 2026-10-29
+    // rule, under which this held the prompt back.
     [Fact]
-    public void HasLoadProblems_AnUnsupportedFileSkipped_IsTrue() => SingleThreadContext.Run(async () =>
+    public void HadProblems_AnUnsupportedFileSkipped_IsFalse() => SingleThreadContext.Run(async () =>
     {
         string report = WriteText("report.txt");
         string picture = Path.Combine(folder, "picture.png");
@@ -124,23 +126,46 @@ public sealed class MainViewModelAddTests : IDisposable
 
         await viewModel.AddFilesAsync([report, picture], []);
 
-        Assert.True(viewModel.HasLoadProblems());
+        Assert.Equal([new SkippedItem("picture.png", SkipReason.CantBeRead)], viewModel.SkippedItems);
+        Assert.False(viewModel.HadProblemsThisSession());
     });
 
-    // The skipped row is replaced by the next add's, but the session still let the user down.
+    // A document of a supported type that couldn't be read holds the prompt back for the session, so
+    // removing its row afterwards doesn't clear it.
     [Fact]
-    public void HasLoadProblems_AnEarlierUnsupportedSkip_StaysTrueAfterACleanAdd() => SingleThreadContext.Run(async () =>
+    public void HadProblems_ASupportedDocumentThatCouldntBeRead_StaysTrueAfterItsRemoved() => SingleThreadContext.Run(async () =>
     {
-        string picture = Path.Combine(folder, "picture.png");
-        File.WriteAllText(picture, "");
+        string missing = Path.Combine(folder, "gone.txt");
+        var viewModel = new MainViewModel(null!, null!);
+        await viewModel.AddFilesAsync([missing], []);
+        Assert.True(viewModel.Documents[0].HasError);
+
+        viewModel.RemoveSelected([viewModel.Documents[0]]);
+
+        Assert.True(viewModel.HadProblemsThisSession());
+    });
+
+    // A dropped document with no path on disk is a supported type that couldn't be read, not a rejected one.
+    [Fact]
+    public void HadProblems_ADroppedDocumentWithNoPath_IsTrue() => SingleThreadContext.Run(async () =>
+    {
         string report = WriteText("report.txt");
         var viewModel = new MainViewModel(null!, null!);
-        await viewModel.AddFilesAsync([picture], []);
 
-        await viewModel.AddFilesAsync([report], []);
+        await viewModel.AddFilesAsync([report], ["inside a zip.docx"]);
 
-        Assert.Empty(viewModel.SkippedItems);
-        Assert.True(viewModel.HasLoadProblems());
+        Assert.True(viewModel.HadProblemsThisSession());
+    });
+
+    [Fact]
+    public void HadProblems_ADroppedItemOfAnUnsupportedTypeWithNoPath_IsFalse() => SingleThreadContext.Run(async () =>
+    {
+        string report = WriteText("report.txt");
+        var viewModel = new MainViewModel(null!, null!);
+
+        await viewModel.AddFilesAsync([report], ["photo.heic"]);
+
+        Assert.False(viewModel.HadProblemsThisSession());
     });
 
     // The shell extension can hand over a file twice: a folder and a file inside it both selected.
@@ -154,7 +179,7 @@ public sealed class MainViewModelAddTests : IDisposable
 
         Assert.Single(viewModel.Documents);
         Assert.Equal([new SkippedItem("report.txt", SkipReason.AlreadyAdded)], viewModel.SkippedItems);
-        Assert.False(viewModel.HasLoadProblems());
+        Assert.False(viewModel.HadProblemsThisSession());
     });
 
     private string WriteText(string name)

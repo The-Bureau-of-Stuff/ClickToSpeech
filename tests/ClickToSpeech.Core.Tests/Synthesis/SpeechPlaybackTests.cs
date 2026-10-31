@@ -306,7 +306,39 @@ public sealed class SpeechPlaybackTests
         (_, short[] samples) = await ReadOnlyStreamAsync(playback);
 
         Assert.Equal([.. Clip(0), .. new short[(int)Math.Round(1.3 * 16000)], .. Clip(1)], samples);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => playback.Completion.WaitAsync(Timeout));
+        VoiceFailedException failed = await Assert.ThrowsAsync<VoiceFailedException>(() => playback.Completion.WaitAsync(Timeout));
+        Assert.Equal(OneCoreVoice, failed.Voice);
+        Assert.IsType<InvalidOperationException>(failed.InnerException);
+    }
+
+    // After a change while playing, the voice named is the one whose call failed, not the one selected first.
+    [Fact]
+    public async Task SynthesisFails_AfterAVoiceChange_NamesTheVoiceThatFailed()
+    {
+        // Paragraph two is held until the change, which drops Zira's call for it, and then fails.
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeProvider
+        {
+            BeforeReturning = async (_, ssml, cancellationToken) =>
+            {
+                if (ssml.Contains("Two."))
+                {
+                    await changed.Task.WaitAsync(cancellationToken);
+                    throw new InvalidOperationException("voice broke");
+                }
+            },
+        };
+        SpeechPlayback playback = Start(provider, [Doc("One.", "Two.")]);
+        PlaybackStream stream = (await playback.NextStreamAsync(CancellationToken.None).WaitAsync(Timeout))!;
+        Voice other = new(VoiceEngine.OneCore, "mark", "Mark", "en-US");
+
+        playback.ChangeVoice(other, new VoiceSettings());
+        changed.SetResult();
+        await ReadAllAsync(stream);
+
+        VoiceFailedException failed = await Assert.ThrowsAsync<VoiceFailedException>(() => playback.Completion.WaitAsync(Timeout));
+        Assert.Contains(provider.Calls, call => call.Voice == other);
+        Assert.Equal(other, failed.Voice);
     }
 
     private static SpeechPlayback Start(
