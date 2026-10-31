@@ -239,6 +239,153 @@
   <!-- Launch failures (App.xaml.cs) -->
   <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
 
+  <!-- Help topics, in HelpTopicKeys order. Bodies are plain text: a blank line between paragraphs, and
+       "keys | action" lines make the keyboard table (Bureau.Common app-conventions.md → Help). -->
+  <data name="HelpGettingStartedTitle" xml:space="preserve"><value>Getting started</value></data>
+  <data name="HelpGettingStartedBody" xml:space="preserve">
+    <value>ClickTo: Speech reads documents aloud and saves them as audio files, all on this PC.
+
+In File Explorer, select one or more documents (.txt, .md, .docx or .pdf) or a folder, right-click, and choose Convert to audio or read aloud. A folder adds the documents directly inside it, not those in folders within it.
+
+You can also open the app from the Start menu and press Choose documents&#8230;, or drag documents and folders onto the window. Once documents are loaded, the + button at the bottom of the list adds more.
+
+Then check the text, choose a voice, press Play to listen, and press Save&#8230; to make an audio file.</value>
+  </data>
+  <data name="HelpCheckingTextTitle" xml:space="preserve"><value>Checking the text</value></data>
+  <data name="HelpCheckingTextBody" xml:space="preserve">
+    <value>The TEXT pane on the right shows the selected document's text as it will be read. Look through it before saving a long document: it is the quickest way to spot a part that came out wrong.
+
+Some things are left out on purpose. In a PDF, running headers, page numbers, footnotes and figure captions aren't read, and a paragraph split by a page break is joined back together. In a Word document, tables, text boxes, headers, footers, footnotes and comments aren't read. In a Markdown (.md) file, the formatting marks such as # and * aren't read.
+
+Tables in a PDF aren't recognised, so their cells are read one after another and may not make sense aloud.
+
+Nothing you do here changes the document itself.</value>
+  </data>
+  <data name="HelpScannedPdfsTitle" xml:space="preserve"><value>Scanned PDFs</value></data>
+  <data name="HelpScannedPdfsBody" xml:space="preserve">
+    <value>A PDF page that has no text, such as a scan, is read by Windows' own text recognition, offline on this PC. While it works, the document's row says how far it has got, such as "Recognising text: 3 of 40 scanned pages". It takes about half a second a page.
+
+Text recognition needs a Windows language that includes it. If none is installed, the app says so: in Settings, open Time &amp; language &gt; Language &amp; region and add your language, then add the document again.
+
+Very faint or very small writing may not be recognised, and tables aren't recognised here either.</value>
+  </data>
+  <data name="HelpDocumentListTitle" xml:space="preserve"><value>The document list</value></data>
+  <data name="HelpDocumentListBody" xml:space="preserve">
+    <value>The DOCUMENTS list on the left holds the documents in this window, in the order they are read and saved. Each row shows the document's format, its number of words and about how long it will take to read.
+
+To change the order, drag a row, or select it and press Ctrl+Up or Ctrl+Down. Sort puts the list in order by Name (natural) or Date modified, or reverses the current order. The &#10005; on a row removes it from the list; the document itself isn't touched. Undo takes back the last change.
+
+A document already in the list is skipped if you add it again, and the message at the bottom of the window says so. A file the app doesn't read, such as a picture, is skipped the same way.
+
+A document that couldn't be read stays in the list, marked Can't be read aloud. Select it to see why in the text pane, and see Troubleshooting.</value>
+  </data>
+  <data name="HelpChoosingVoiceTitle" xml:space="preserve"><value>Choosing a voice</value></data>
+  <data name="HelpChoosingVoiceBody" xml:space="preserve">
+    <value>Choose a voice from the list under VOICE. It holds every voice installed in Windows. Each shows its language and a tag: Windows for Windows' own voices, Desktop for the classic kind of voice, which is where voices from other makers install. Both kinds work the same way here.
+
+Speed runs from 0.5&#215; to 2&#215;, and Pitch from Lowest to Highest. The app remembers the voice, speed and pitch for next time.
+
+Press Play to hear a voice on your own text before you save.</value>
+  </data>
+  <data name="HelpListeningTitle" xml:space="preserve"><value>Listening in the app</value></data>
+  <data name="HelpListeningBody" xml:space="preserve">
+    <value>Play reads the selected document aloud, then carries on down the list, one document after another, passing over any that can't be read. The list selects each document as it is reached, and the text pane lights the paragraph being read and the word being spoken. Some voices don't report their words; with those, only the paragraph is lit.
+
+Pause, then Play, carries on where it paused. Stop stops reading; Play after it starts again from the beginning of the selected document.
+
+Previous paragraph and Next paragraph move back and forward, from one document into the next. Click a paragraph in the text pane to read from there, whether it is reading or not.
+
+A change of voice, speed or pitch while reading is heard from the next paragraph. Beside TEXT, the time left shows about how long there is to go, to the end of the last document.
+
+The text pane keeps the paragraph being read in view. If you scroll it yourself, it waits a few seconds before following again.
+
+Reading carries on while the window is minimised. Documents added while reading are read after the others. Sorting or reordering the list, Undo, removing a document from the part of the list being read, Save&#8230; and closing the window all stop reading.</value>
+  </data>
+  <data name="HelpMoreVoicesTitle" xml:space="preserve"><value>Getting more voices</value></data>
+  <data name="HelpMoreVoicesBody" xml:space="preserve">
+    <value>The app comes with no voices of its own: it uses the voices installed in Windows.
+
+Get more voices, below the Play and Stop buttons, opens Windows' speech settings. Voices you add there appear in the list, tagged Windows, the next time you open the app.
+
+Voices from other makers that work with Windows desktop programs (often called SAPI 5 voices) appear tagged Desktop. Install the voice, then open the app again. For example, the free RHVoice voices: on its download page, choose the voice for other Windows programs, not the version for NVDA.
+
+Only 64-bit voices appear. A voice that installs for 32-bit programs only isn't listed.</value>
+  </data>
+  <data name="HelpLengthEstimateTitle" xml:space="preserve"><value>The length estimate</value></data>
+  <data name="HelpLengthEstimateBody" xml:space="preserve">
+    <value>Beside Save&#8230;, the app shows how many documents there are and about how long the audio will be, such as "3 documents &#183; about 47 min". Each row in the list shows its own. While it times a voice, it says "estimating length&#8230;".
+
+The estimate comes from timing the chosen voice on a short piece of your own text at the chosen speed, so it changes when you change voice or speed. It is rounded to the minute, and is usually within a few percent of the saved file's length.</value>
+  </data>
+  <data name="HelpSavingTitle" xml:space="preserve"><value>Saving audio</value></data>
+  <data name="HelpSavingBody" xml:space="preserve">
+    <value>Save&#8230; turns the documents into audio with the voice, speed and pitch chosen. Open Options to choose how.
+
+Format: MP3 and M4A (AAC) are compact and play on phones and in cars. WAV (lossless) is much larger and has no quality setting.
+
+Quality: Spoken (64 kbps) is plenty for a voice. Standard (128 kbps) makes files twice the size.
+
+Files: One file joins the documents in the list's order. One per document makes a file for each.
+
+Save to: Ask each time, or Next to the documents, which saves without asking and never replaces a file: if a name is already taken, (2) is added to it.
+
+File names: with one file per document, 01 Document name numbers the files, so a phone or a car plays them in the list's order.
+
+Each file is tagged with a title (the document's name, or the file's name for several documents in one file), an artist (the voice) and an album (ClickTo: Speech), so it shows properly in a music player. When saving is done, the message at the bottom offers Show in folder, and Open for a single file. A document that couldn't be read is left out and named in the message.</value>
+  </data>
+  <data name="HelpProgressTitle" xml:space="preserve"><value>Progress and Cancel</value></data>
+  <data name="HelpProgressBody" xml:space="preserve">
+    <value>While saving, a bar shows how far it has got, such as "Segment 34 of 210 &#183; 12 min of about 47 min".
+
+Cancel stops within a moment and leaves no half-made file. With one file per document, the files already finished are kept, and the message says how many were saved.
+
+Closing the window while saving asks first. Closing with documents not yet saved as audio asks whether to save them.</value>
+  </data>
+  <data name="HelpTroubleshootingTitle" xml:space="preserve"><value>Troubleshooting</value></data>
+  <data name="HelpTroubleshootingBody" xml:space="preserve">
+    <value>Can't be read aloud: select the row to see why in the text pane. The file may have been moved or deleted, be open in another app (close it there and add it again), be damaged, or have no text.
+
+No text was found in this PDF: it is probably a scan. See Scanned PDFs.
+
+A voice couldn't speak: the message names the voice. Try another; if one never works, reinstalling it may help.
+
+A voice is missing from the list: open the app again after installing it. Only 64-bit voices appear; see Getting more voices.
+
+Skipped files: the app reads .txt, .md, .docx and .pdf documents. Other files, and documents already in the list, are skipped and named in the message at the bottom.
+
+Anything else: details are saved in a log on this PC. About (the i button), then Open logs folder, shows it.</value>
+  </data>
+  <data name="HelpPrivacyTitle" xml:space="preserve"><value>Privacy</value></data>
+  <data name="HelpPrivacyBody" xml:space="preserve">
+    <value>ClickTo: Speech works entirely on this PC. Your documents, their text and the audio never leave it: the app makes no network connections, needs no account and sends no usage data.
+
+Documents are only read. The app never changes, moves or deletes them; removing one only takes it off the list.
+
+The log kept for problems stays on this PC and is never sent anywhere.</value>
+  </data>
+  <data name="HelpKeyboardTitle" xml:space="preserve"><value>Keyboard shortcuts</value></data>
+  <data name="HelpKeyboardBody" xml:space="preserve">
+    <value>Space leaves a focused button, drop-down or the documents list alone, and Enter a focused button or drop-down, so those keep working as usual.
+
+Anywhere in the window
+F1 | Open Help
+Space | Play or pause
+Enter | Save
+Ctrl+Z | Undo the last change
+
+In the documents list
+Delete | Remove the selected documents
+Ctrl+A | Select all documents
+Ctrl+Up or Ctrl+Down | Move the selected documents up or down
+
+In the text pane
+Up or Down | Move between paragraphs
+Enter or Space | Read from the paragraph with focus
+
+In the Help window
+Esc | Close Help</value>
+  </data>
+
   <!-- Unhandled-exception fallback (App.xaml.cs) -->
   <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
 </root>

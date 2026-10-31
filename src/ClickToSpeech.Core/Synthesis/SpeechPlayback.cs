@@ -280,9 +280,12 @@ public sealed class SpeechPlayback
                 {
                     await SynthesizeAsync(item);
                 }
-                catch (OperationCanceledException) when (item.IsDropped && !IsCancelled)
+                catch (Exception) when (item.IsDropped && !IsCancelled)
                 {
-                    // Dropped by a voice change mid-synthesis; the loop carries on from the next paragraph.
+                    // Dropped by a voice change mid-synthesis, so its audio was never going to play. A call
+                    // that ignored the cancel (SAPI5 can't be interrupted) may fail rather than cancel, and
+                    // that is ignored too rather than ending playback (Gavin 2026-10-31). The loop carries
+                    // on from the next paragraph.
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

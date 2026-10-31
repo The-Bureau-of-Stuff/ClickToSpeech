@@ -3,6 +3,16 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.22 — unreleased
+
+### New
+
+- Help: press F1, or the ? button beside About, to open Help in its own window. It covers getting started, checking the text, listening, voices, saving, troubleshooting and the keyboard shortcuts, and works offline like the rest of the app.
+
+### Fixes
+
+- Changing voice while reading no longer stops reading, now and then, with a message that the previous voice couldn't speak.
+
 ## 0.7.21 — unreleased
 
 ### Fixes

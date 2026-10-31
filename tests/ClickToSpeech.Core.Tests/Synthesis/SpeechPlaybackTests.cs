@@ -323,7 +323,10 @@ public sealed class SpeechPlaybackTests
             {
                 if (ssml.Contains("Two."))
                 {
+                    // Zira's call can reach here after the change has both cancelled it and released
+                    // the wait, which then returns at once; without the check it would fail as Zira.
                     await changed.Task.WaitAsync(cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     throw new InvalidOperationException("voice broke");
                 }
             },
@@ -339,6 +342,40 @@ public sealed class SpeechPlaybackTests
         VoiceFailedException failed = await Assert.ThrowsAsync<VoiceFailedException>(() => playback.Completion.WaitAsync(Timeout));
         Assert.Contains(provider.Calls, call => call.Voice == other);
         Assert.Equal(other, failed.Voice);
+    }
+
+    // Zira's call for paragraph two ignores the cancel a voice change sends it, as a SAPI5 call does, and
+    // then fails. Its audio was dropped anyway, so reading carries on with the new voice and nothing fails.
+    [Fact]
+    public async Task DroppedCallThatFailsAfterAVoiceChange_IsIgnoredAndTheNewVoiceReadsOn()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FakeProvider
+        {
+            BeforeReturning = async (index, _, _) =>
+            {
+                if (index == 1)
+                {
+                    await release.Task;
+                    throw new InvalidOperationException("voice broke after its cancel");
+                }
+            },
+        };
+        SpeechPlayback playback = Start(provider, [Doc("One.", "Two.")]);
+        PlaybackStream stream = (await playback.NextStreamAsync(CancellationToken.None).WaitAsync(Timeout))!;
+        await WaitUntil(() => provider.Calls.Count == 2);
+        Voice other = new(VoiceEngine.OneCore, "mark", "Mark", "en-US");
+
+        playback.ChangeVoice(other, new VoiceSettings());
+        release.SetResult();
+        short[] samples = await ReadAllAsync(stream);
+
+        await playback.Completion.WaitAsync(Timeout);
+        Assert.Equal(3, provider.Calls.Count);
+        Assert.Equal(other, provider.Calls[2].Voice);
+        Assert.Contains("Two.", provider.Calls[2].Ssml);
+        Assert.Equal(FakeProvider.LevelOf(2), samples[^1]);
+        Assert.Equal(new PlaybackParagraph(0, 1), stream.ParagraphAt(samples.Length - 1));
     }
 
     // A document still being read after the last one given: the stream waits at the end instead of

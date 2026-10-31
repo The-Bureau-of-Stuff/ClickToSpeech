@@ -527,7 +527,10 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   `JoinPauses.BetweenSentences` (0.95 s, conversion's own fallback) when the rest is one sentence, and the quiet at the join is cut to it. Measured on the app's audio in the
   0.7.13 dev build: Zira 0.53 s, Bdl 0.13 s. Conversion's joins are unchanged.
 - **Rate runs 0.5× to 2×** in steps of 0.1. Keyboard: Delete, Ctrl+A and Ctrl+↑/↓ in the list
-  (Ctrl+←/→ too, as in the siblings), Ctrl+Z anywhere.
+  (Ctrl+←/→ too, as in the siblings), Ctrl+Z anywhere. **F1 and a ? button beside About open
+  Help** (0.7.22): Bureau.Common's Help window with this app's topics, offline, in its own window
+  (Bureau.Common app-conventions.md → Help). F1 is the main window's only; Space in the Help
+  window doesn't play or pause (Gavin 2026-10-31).
 - **Launched manually with file paths:** without `--list`, the app's arguments are document
   paths, made absolute.
 
@@ -710,6 +713,7 @@ don't sandbox a `runFullTrust` app.
 - [x] Source documents are byte-identical after every operation (re-walked with Read aloud in place of the previews: installed 0.7.20 passed Gavin's testing, 2026-10-31. Passed on 0.7.11: .md, .txt, .docx, .pdf hashed before and after Core extraction, estimates, 7 conversions and 4 cancels, and the installed app's previews, 4 saves and 3 cancels, identical, 2026-10-28)
 - [x] A document with no extractable text is reported clearly, not as a silent audio file (0.7.11 app, whitespace-only .txt: row reads "Can't be read aloud", text pane "This document has no text to read aloud.", and both saves listed it as skipped and wrote no file for it, 2026-10-28)
 - [x] Package declares no network capability, and the code calls no networking API (0.7.11 manifest: `runFullTrust` only; no System.Net, sockets, WinHTTP/WinINet or Windows.Web in the source, Bureau.Common or shell extension; packages are PdfPig, OpenXml, System.Speech, MVVM Toolkit, WindowsAppSDK, WIL; URIs are handed to Windows only (ms-settings, Store page, mailto); Store rating dialog only when installed from the Store, 2026-10-28)
+- [ ] Help opens from the ? button and F1, works offline, and doesn't stop or start Read aloud (built in 0.7.22, checked in the dev build 2026-10-31; to tick from the installed package)
 - [ ] Passes Windows App Certification Kit
 
 ---

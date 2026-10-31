@@ -6,6 +6,7 @@
     xmlns:converters="using:ClickToSpeech.App.Converters"
     xmlns:documents="using:ClickToSpeech.Core.Documents"
     xmlns:about="using:Bureau.Common.About"
+    xmlns:help="using:Bureau.Common.Help"
     xmlns:messages="using:Bureau.Common.Messages">
 
     <!-- The family window shell (Bureau.Common app-conventions.md → Window layout). Spec §2: a
@@ -64,7 +65,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Toolbar: working tools on the left, status then primary action then About on the right -->
+        <!-- Toolbar: working tools on the left, status then primary action then Help and About on the right -->
         <Grid Grid.Row="0" Padding="12,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -104,6 +105,7 @@
                     IsEnabled="{x:Bind ViewModel.CanSave, Mode=OneWay}"
                     Click="SaveButton_Click"
                     Style="{StaticResource AccentButtonStyle}"/>
+                <help:HelpButton Click="HelpButton_Click"/>
                 <Button
                     x:Uid="AboutButton"
                     Style="{StaticResource IconButtonStyle}"

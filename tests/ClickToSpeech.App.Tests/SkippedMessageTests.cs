@@ -1,4 +1,3 @@
-using System.Xml.Linq;
 using ClickToSpeech.App.State;
 
 namespace ClickToSpeech.App.Tests;
@@ -7,7 +6,7 @@ namespace ClickToSpeech.App.Tests;
 // Gavin 2026-10-29: no "(s)"; one item and many each read naturally.
 public class SkippedMessageTests
 {
-    private static readonly Lazy<Dictionary<string, string>> Strings = new(LoadResw);
+    private static readonly Lazy<Dictionary<string, string>> Strings = new(AppResw.Load);
 
     private static string Format(params SkippedItem[] items) => SkippedMessage.Format(items, key => Strings.Value[key])!;
 
@@ -40,19 +39,5 @@ public class SkippedMessageTests
     public void Format_Nothing_IsNull()
     {
         Assert.Null(SkippedMessage.Format([], key => Strings.Value[key]));
-    }
-
-    private static Dictionary<string, string> LoadResw()
-    {
-        string? dir = AppContext.BaseDirectory;
-        while (dir is not null && !File.Exists(Path.Combine(dir, "ClickToSpeech.sln")))
-        {
-            dir = Path.GetDirectoryName(dir);
-        }
-
-        Assert.NotNull(dir);
-        string resw = Path.Combine(dir, "src", "ClickToSpeech.App", "Strings", "en-us", "Resources.resw");
-        return XDocument.Load(resw).Root!.Elements("data")
-            .ToDictionary(data => (string)data.Attribute("name")!, data => (string)data.Element("value")!);
     }
 }

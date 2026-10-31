@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bureau.Common;
+using Bureau.Common.Help;
 using Bureau.Common.Messages;
 using ClickToSpeech.App.Diagnostics;
 using ClickToSpeech.App.State;
@@ -71,6 +72,9 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ViewModel = new MainViewModel(DispatcherQueue, _engines);
         RootGrid.DataContext = ViewModel;
+
+        // An accelerator, not a case in RootGrid_KeyDown, so F1 never reaches the Space and Enter rules.
+        HelpKey.Attach(RootGrid, ShowHelp);
 
         // ListView handles arrow keys (and Ctrl+arrows) itself and marks them handled before a
         // KeyDown attribute's handler sees them (Bureau.Common lessons.md → Routed events).
@@ -228,6 +232,13 @@ public sealed partial class MainWindow : Window
         AboutDialog.XamlRoot = RootGrid.XamlRoot;
         await AboutDialog.ShowAsync();
     }
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e) => ShowHelp();
+
+    private void ShowHelp() => HelpWindow.Show(
+        this,
+        ResourceLoader.GetString("WindowTitle"),
+        HelpTopics.Load(ResourceLoader.GetString, HelpTopicKeys.InOrder));
 
     private void OptionsHeaderButton_Click(object sender, RoutedEventArgs e)
     {
