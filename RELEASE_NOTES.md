@@ -3,6 +3,14 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.21 — unreleased
+
+### Fixes
+
+- Reading aloud no longer stops early when the next document is still being read, such as a scanned PDF still being recognised: it waits for it, then carries on.
+- If playback itself fails (not a voice), reading now stops cleanly instead of showing Pause with nothing playing.
+- Space no longer plays or pauses from a control the app doesn't know, so it can't also do that control's own Space action.
+
 ## 0.7.20 — unreleased
 
 ### Improvements

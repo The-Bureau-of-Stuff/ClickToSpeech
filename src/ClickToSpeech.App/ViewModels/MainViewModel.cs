@@ -331,6 +331,9 @@ public partial class MainViewModel : ObservableObject
 
         FolderPath ??= Path.GetDirectoryName(added[0].SourcePath);
         RefreshListState();
+
+        // Still being read, so playback waits for them rather than ending first.
+        QueueReadyDocuments();
         SelectedDocument ??= added[0];
 
         _undoStack.Push(() =>
@@ -588,6 +591,9 @@ public partial class MainViewModel : ObservableObject
         _suppressCollectionTracking = false;
         StopReading(removed.Select(x => x.Item));
         StopPlaybackOfAny(removed.Select(x => x.Item));
+
+        // Playback may have been waiting for a removed document's read.
+        QueueReadyDocuments();
         ShowADocumentIfNoneShown();
         RefreshListState();
 
@@ -1032,30 +1038,12 @@ public partial class MainViewModel : ObservableObject
     private DocumentItem? DocumentToPlay() =>
         SelectedDocument is { HasText: true } ? SelectedDocument : Documents.FirstOrDefault(item => item.HasText);
 
-    // The documents after `after` that playback can carry on into, in list order: those with text,
-    // passing over rows that couldn't be read, as a one-file save does (DocumentsToConvert). It stops at
-    // the first document still being read, which is queued when its read finishes (QueueReadyDocuments),
-    // so the order heard is the list's whatever order the reads finish in.
-    private IReadOnlyList<DocumentItem> ReadyDocumentsAfter(DocumentItem after)
-    {
-        var ready = new List<DocumentItem>();
-        foreach (DocumentItem item in Documents.SkipWhile(item => item != after).Skip(1))
-        {
-            if (item.IsLoading)
-            {
-                break;
-            }
-
-            if (item.HasText)
-            {
-                ready.Add(item);
-            }
-        }
-
-        return ready;
-    }
-
-    // Documents added while playing join the end of what will be played (Gavin 2026-10-29), once read.
+    // Hands playback the documents after the last one it has that it can carry on into, in list order:
+    // those with text, passing over rows that couldn't be read, as a one-file save does
+    // (DocumentsToConvert). It stops at the first document still being read and has playback wait for
+    // it at the end of what it has; called again when a read finishes, a document is added or one is
+    // removed, so the order heard is the list's whatever order the reads finish in. Documents added
+    // while playing join the end (Gavin 2026-10-29).
     private void QueueReadyDocuments()
     {
         if (_playback is not SpeechPlayback playback || _playingDocuments.Count == 0)
@@ -1063,14 +1051,26 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        IReadOnlyList<DocumentItem> ready = ReadyDocumentsAfter(_playingDocuments[^1]);
-        foreach (DocumentItem item in ready)
+        bool added = false;
+        bool waitingForARead = false;
+        foreach (DocumentItem item in Documents.SkipWhile(item => item != _playingDocuments[^1]).Skip(1).ToList())
         {
-            _playingDocuments.Add(item);
-            playback.AddDocument(item.Blocks);
+            if (item.IsLoading)
+            {
+                waitingForARead = true;
+                break;
+            }
+
+            if (item.HasText)
+            {
+                _playingDocuments.Add(item);
+                playback.AddDocument(item.Blocks);
+                added = true;
+            }
         }
 
-        if (ready.Count > 0)
+        playback.MoreDocumentsExpected = waitingForARead;
+        if (added)
         {
             RefreshTimeRemaining();
         }
@@ -1175,26 +1175,25 @@ public partial class MainViewModel : ObservableObject
         var cancellation = new CancellationTokenSource();
         _playbackCancellation = cancellation;
         _playingDocuments.Add(document);
-        _playingDocuments.AddRange(ReadyDocumentsAfter(document));
         var first = new PlaybackParagraph(0, block);
         SpeechPlayback playback = SpeechPlayback.Start(
-            _playingDocuments.Select(item => item.Blocks), first, _providerFor, voice, new VoiceSettings(Rate, Pitch),
-            cancellation.Token);
+            [document.Blocks], first, _providerFor, voice, new VoiceSettings(Rate, Pitch), cancellation.Token);
         _playback = playback;
+        QueueReadyDocuments();
         IsPlaying = true;
         ShowTimeRemaining(first);
 
         // Lit before first audio, so a click is answered at once.
         ShowHeard(first, word: null);
-        if (_player is null)
-        {
-            _player = _createPlayer();
-            _player.StreamEnded += OnPlayerStreamEnded;
-            _player.PositionChanged += OnPlayerPositionChanged;
-        }
-
         try
         {
+            if (_player is null)
+            {
+                _player = _createPlayer();
+                _player.StreamEnded += OnPlayerStreamEnded;
+                _player.PositionChanged += OnPlayerPositionChanged;
+            }
+
             await PlayNextStreamAsync(playback, cancellation.Token);
             await playback.Completion;
         }
@@ -1202,9 +1201,10 @@ public partial class MainViewModel : ObservableObject
         {
             // Stopped, or replaced by next or previous.
         }
-        catch (VoiceFailedException) when (_isShutDown)
+        catch (Exception) when (_isShutDown)
         {
-            // The window closed and disposed the engine mid-synthesis; nothing is left to play to.
+            // The window closed and disposed the engine and the player mid-synthesis; nothing is left
+            // to play to.
         }
         catch (VoiceFailedException ex)
         {
@@ -1213,6 +1213,23 @@ public partial class MainViewModel : ObservableObject
             AppLog.LogError("PlayFromAsync", ex);
             _hadProblems = true;
             PlaybackVoiceFailed?.Invoke(this, ex.Voice);
+        }
+        catch (Exception ex)
+        {
+            StopAfterFailure(playback, ex);
+        }
+    }
+
+    // Anything else that fails while playing (the media player, the engine's own loop) is a bug, not a
+    // voice to name: it is logged and the run ends, rather than leaving Play showing Pause over silence
+    // with synthesis still running.
+    private void StopAfterFailure(SpeechPlayback playback, Exception ex)
+    {
+        AppLog.LogError("Playback", ex);
+        _hadProblems = true;
+        if (playback == _playback)
+        {
+            StopPlayback();
         }
     }
 
@@ -1255,6 +1272,10 @@ public partial class MainViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             // Stopped meanwhile.
+        }
+        catch (Exception ex) when (!_isShutDown)
+        {
+            StopAfterFailure(playback, ex);
         }
     }
 

@@ -861,13 +861,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    // Space plays only from a source listed here as Inert: anything else is Unrecognised and keeps
+    // Space, so a control added later that uses Space (a toggle switch, a text box) doesn't also toggle
+    // playback. A new control must be listed here, as Inert only if it does nothing on Space or Enter.
     private KeySource KeySourceOf(object source) => source switch
     {
+        _ when IsFocusedBlock(source) => KeySource.PaneBlock,
         ButtonBase or SplitButton => KeySource.Button,
         ComboBox => KeySource.ComboBox,
         SelectorItem or ListViewBase => KeySource.ListItem,
-        _ when IsFocusedBlock(source) => KeySource.PaneBlock,
-        _ => KeySource.Other,
+        Slider or ScrollViewer or TextBlock or Panel or Border => KeySource.Inert,
+        _ => KeySource.Unrecognised,
     };
 
     private bool IsPopupOpen() => VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot).Count > 0;

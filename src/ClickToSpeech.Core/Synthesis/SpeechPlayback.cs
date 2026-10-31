@@ -48,6 +48,7 @@ public sealed class SpeechPlayback
     private QueuedSegment? inFlight;
     private bool producerAtEnd;
     private bool producerStopped;
+    private bool moreDocumentsExpected;
     private bool finished;
     private TaskCompletionSource changed = NewSignal();
 
@@ -116,6 +117,29 @@ public sealed class SpeechPlayback
             documents.Add(blocks);
             producerAtEnd = false;
             Signal();
+        }
+    }
+
+    // Set while a document that will follow the last one added is still being read: the stream then
+    // waits at the end of what it has instead of ending, until AddDocument gives it more or this is
+    // cleared. Without it, a short document ahead of a slow OCR scan would end playback there.
+    public bool MoreDocumentsExpected
+    {
+        get
+        {
+            lock (gate)
+            {
+                return moreDocumentsExpected;
+            }
+        }
+
+        set
+        {
+            lock (gate)
+            {
+                moreDocumentsExpected = value;
+                Signal();
+            }
         }
     }
 
@@ -193,7 +217,7 @@ public sealed class SpeechPlayback
                     return item;
                 }
 
-                if (producerAtEnd || producerStopped)
+                if ((producerAtEnd && !moreDocumentsExpected) || producerStopped)
                 {
                     finished = true;
                     Signal();

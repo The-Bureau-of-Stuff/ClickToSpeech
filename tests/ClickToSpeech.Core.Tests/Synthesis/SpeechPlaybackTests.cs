@@ -341,6 +341,71 @@ public sealed class SpeechPlaybackTests
         Assert.Equal(other, failed.Voice);
     }
 
+    // A document still being read after the last one given: the stream waits at the end instead of
+    // ending, and carries on into the document once it is added.
+    [Fact]
+    public async Task MoreDocumentsExpected_TheStreamWaitsAndCarriesOnIntoTheNextDocument()
+    {
+        var provider = new FakeProvider();
+        SpeechPlayback playback = Start(provider, [Doc("One.")]);
+        playback.MoreDocumentsExpected = true;
+        PlaybackStream stream = (await playback.NextStreamAsync(CancellationToken.None).WaitAsync(Timeout))!;
+        var samples = new List<short>();
+        Task<int> waiting = ReadUntilItWaitsAsync(stream, samples);
+        await Task.Delay(300);
+        Assert.False(waiting.IsCompleted, "The stream ended with a document still to come.");
+        Assert.Equal(Clip(0), samples);
+
+        playback.AddDocument(Doc("Two."));
+        playback.MoreDocumentsExpected = false;
+        int count = await waiting.WaitAsync(Timeout);
+
+        Assert.True(count > 0);
+        short[] rest = await ReadAllAsync(stream);
+        Assert.Equal(FakeProvider.LevelOf(1), rest[^1]);
+        Assert.Equal(new PlaybackParagraph(1, 0), stream.ParagraphAt(samples.Count + count + rest.Length - 1));
+    }
+
+    // The document waited for couldn't be read: clearing the flag ends the stream there.
+    [Fact]
+    public async Task MoreDocumentsExpected_ClearedWithNothingAdded_EndsTheStream()
+    {
+        var provider = new FakeProvider();
+        SpeechPlayback playback = Start(provider, [Doc("One.")]);
+        playback.MoreDocumentsExpected = true;
+        PlaybackStream stream = (await playback.NextStreamAsync(CancellationToken.None).WaitAsync(Timeout))!;
+        Task<int> waiting = ReadUntilItWaitsAsync(stream, []);
+        await Task.Delay(300);
+        Assert.False(waiting.IsCompleted);
+
+        playback.MoreDocumentsExpected = false;
+
+        Assert.Equal(0, await waiting.WaitAsync(Timeout));
+        await playback.Completion.WaitAsync(Timeout);
+    }
+
+    // Reads into samples until a read finds nothing ready, and returns that read, still waiting.
+    private static async Task<int> ReadUntilItWaitsAsync(PlaybackStream stream, List<short> samples)
+    {
+        short[] buffer = new short[4096];
+        while (true)
+        {
+            Task<int> read = stream.ReadAsync(buffer, CancellationToken.None);
+            if (await Task.WhenAny(read, Task.Delay(200)) != read)
+            {
+                return await read;
+            }
+
+            int count = await read;
+            if (count == 0)
+            {
+                return 0;
+            }
+
+            samples.AddRange(buffer.Take(count));
+        }
+    }
+
     private static SpeechPlayback Start(
         FakeProvider provider,
         IEnumerable<IReadOnlyList<DocumentBlock>> documents,

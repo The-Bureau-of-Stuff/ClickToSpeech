@@ -4,6 +4,7 @@ using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Documents;
 using ClickToSpeech.Core.Synthesis;
 using ClickToSpeech.Core.Voices;
+using ClickToSpeech.Tests.Shared;
 
 namespace ClickToSpeech.App.Tests;
 
@@ -376,6 +377,85 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.Empty(player.Streams);
     });
 
+    // A failure that isn't a voice's (the media player refusing the stream) ends the run cleanly rather
+    // than leaving Play showing Pause over silence with synthesis still running.
+    [Fact]
+    public void Play_WhenThePlayerFails_StopsPlaybackAndItsSynthesis() => SingleThreadContext.Run(async () =>
+    {
+        player.PlayFailure = new InvalidOperationException("refused");
+        MainViewModel viewModel = CreateViewModel(FourParagraphs);
+        var failed = new List<Voice>();
+        viewModel.PlaybackVoiceFailed += (_, voice) => failed.Add(voice);
+
+        await viewModel.PlayOrPauseAsync().WaitAsync(Timeout);
+        int callsAtStop = provider.Calls.Count;
+        await Task.Delay(200);
+
+        Assert.False(viewModel.IsPlaying);
+        Assert.Null(viewModel.Heard);
+        Assert.Equal(callsAtStop, provider.Calls.Count);
+        Assert.Empty(failed);
+        Assert.True(viewModel.HadProblemsThisSession());
+    });
+
+    // [ready, loading, ready]: the first document runs out while the second is still being read, so
+    // playback waits for it rather than ending. Removing the one waited for carries on into the third.
+    [Fact]
+    public void Play_WithTheNextDocumentStillLoading_WaitsThenCarriesOnWhenItsRemoved() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = CreateViewModel(AlphaDocument);
+        var loading = new DocumentItem("loading.txt");
+        viewModel.Documents.Add(loading);
+        var bravo = new DocumentItem("bravo.txt");
+        bravo.ApplyText(BravoDocument);
+        viewModel.Documents.Add(bravo);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        PlaybackStream stream = player.Streams[0];
+        Task<List<short>> reading = ReadToEndAsync(stream, Timeout * 3);
+        await Task.Delay(500);
+        Assert.False(reading.IsCompleted, "Playback ended with a document still being read.");
+
+        viewModel.RemoveSelected([loading]);
+        List<short> samples = await reading;
+
+        Assert.True(viewModel.IsPlaying);
+        Assert.Equal(
+            ["Alpha one.", "Alpha two.", "Bravo one.", "Bravo two."],
+            CallsIn(samples).Select(call => call.Paragraph).Distinct());
+    });
+
+    // The same with the middle document a real scan whose OCR finishes after the first document has
+    // been heard: once read, it plays, then the third. Needs a Windows language with text recognition.
+    [Fact]
+    public void Play_WithTheNextDocumentStillLoading_CarriesOnIntoItOnceRead() => SingleThreadContext.Run(async () =>
+    {
+        using var scans = new ScannedPdfFixture();
+        byte[] page = await ScannedPdfFixture.RenderPngAsync(
+            scans.WriteTypeset(["Please find attached your building agreement documents for the project."]));
+        MainViewModel viewModel = CreateViewModel(AlphaDocument);
+        Task adding = viewModel.AddFilesAsync([scans.WriteScan(page, page)], []);
+        await WaitUntilAsync(() => viewModel.Documents.Count == 2);
+        DocumentItem scan = viewModel.Documents[1];
+        var bravo = new DocumentItem("bravo.txt");
+        bravo.ApplyText(BravoDocument);
+        viewModel.Documents.Add(bravo);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        Task<List<short>> reading = ReadToEndAsync(player.Streams[0], TimeSpan.FromSeconds(60));
+        await Task.Delay(300);
+        Assert.True(scan.IsLoading, "The scan was read before the first document had been heard.");
+        Assert.False(reading.IsCompleted, "Playback ended with a document still being read.");
+
+        await adding;
+        List<string> heard = CallsIn(await reading).Select(call => call.Paragraph).Distinct().ToList();
+
+        Assert.True(scan.HasText);
+        Assert.Equal(["Alpha one.", "Alpha two."], heard.Take(2));
+        Assert.Equal(["Bravo one.", "Bravo two."], heard.TakeLast(2));
+        Assert.True(heard.Count > 4, "The scan's text wasn't played between them.");
+    });
+
     // Any error other than a skipped file holds the rating prompt back (Gavin 2026-10-31).
     [Fact]
     public void Play_WithAVoiceThatFails_HoldsBackTheRatingPrompt() => SingleThreadContext.Run(async () =>
@@ -683,12 +763,13 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         return viewModel;
     }
 
-    private static async Task<List<short>> ReadToEndAsync(PlaybackStream stream)
+    // Each read may wait up to readTimeout (Timeout unless given) for synthesis, or for a document read.
+    private static async Task<List<short>> ReadToEndAsync(PlaybackStream stream, TimeSpan? readTimeout = null)
     {
         var samples = new List<short>();
         var buffer = new short[4096];
         int count;
-        while ((count = await stream.ReadAsync(buffer, CancellationToken.None).WaitAsync(Timeout)) > 0)
+        while ((count = await stream.ReadAsync(buffer, CancellationToken.None).WaitAsync(readTimeout ?? Timeout)) > 0)
         {
             samples.AddRange(buffer[..count]);
         }
@@ -697,9 +778,11 @@ public sealed class MainViewModelPlaybackTests : IDisposable
     }
 
     // The calls whose audio the stream carried, in the order heard; the joins' silence is left out.
-    private async Task<List<FakeProvider.Call>> HeardCallsAsync(PlaybackStream stream)
+    private async Task<List<FakeProvider.Call>> HeardCallsAsync(PlaybackStream stream) =>
+        CallsIn(await ReadToEndAsync(stream));
+
+    private List<FakeProvider.Call> CallsIn(List<short> samples)
     {
-        List<short> samples = await ReadToEndAsync(stream);
         IReadOnlyList<FakeProvider.Call> calls = provider.Calls;
         return samples
             .Where(sample => sample != 0)
@@ -734,8 +817,16 @@ public sealed class MainViewModelPlaybackTests : IDisposable
 
         public long SamplePosition { get; set; }
 
+        // Thrown by Play, as MediaPlayer can when it refuses a source.
+        public Exception? PlayFailure { get; set; }
+
         public void Play(PlaybackStream stream, CancellationToken cancellationToken)
         {
+            if (PlayFailure is not null)
+            {
+                throw PlayFailure;
+            }
+
             Streams.Add(stream);
             IsSounding = true;
         }

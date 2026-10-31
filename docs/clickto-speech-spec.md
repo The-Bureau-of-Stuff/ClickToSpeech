@@ -572,7 +572,10 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
 - **It replaces Preview.** Play starts at the first paragraph of the selected document (or the
   first document with text) and **carries on down the Documents list** in its order, passing over
   rows that can't be read: what a one-file save would hold. The list selection follows into each
-  document, so the text pane shows what is read. The app never plays on launch.
+  document, so the text pane shows what is read. The app never plays on launch. **A later
+  document still being read** (a scan in OCR) is waited for: playback pauses silently at the end
+  of what is ready, then carries on into it once read, or past it if it can't be read or is
+  removed (Gavin 2026-10-31; before 0.7.21 playback ended there).
 - **Play / Pause / Stop.** Pause is the resume; Stop cancels synthesis as well as the sound, and
   Play after it starts again (no resume point). **Space** plays and pauses from anywhere except a
   control that uses Space itself (a button, a combo box, the list, a focused paragraph) and while
@@ -603,8 +606,11 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
 - **Removing a document higher up the list than the one Play started on leaves reading going**:
   it was never going to be read (Gavin 2026-10-31).
 - **Space doesn't play or pause** with focus on a button (the Sort split button included), a
-  drop-down, the Documents list or a focused paragraph, or while a menu or dialog is open; it
-  does everywhere else, the sliders and the text pane included (Gavin 2026-10-31).
+  drop-down, the Documents list or a focused paragraph, or while a menu or dialog is open. It does
+  only from places known not to use Space, the sliders and the text pane among them: a control
+  the window doesn't list keeps Space (Gavin 2026-10-31).
+- **A playback failure that isn't a voice's** (the media player, say) is logged and stops
+  playback cleanly, without naming a voice (Gavin 2026-10-31).
 - **A voice that fails while playing** is named in the message bar's error row ("Bdl couldn't
   speak. Try another voice; …") as soon as it fails; the audio already made plays to its end and
   playback stops. The session goes on and another voice can be picked. Closing mid-synthesis says
