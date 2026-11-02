@@ -3,6 +3,12 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
+## 0.7.23 — unreleased
+
+### Improvements
+
+- Help now warns that in a PDF table, cells holding only numbers may be left out, and that a scanned table is read a column at a time, so it's worth checking the text before saving.
+
 ## 0.7.22 — unreleased
 
 ### New

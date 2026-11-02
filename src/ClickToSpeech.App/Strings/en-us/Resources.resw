@@ -257,7 +257,7 @@ Then check the text, choose a voice, press Play to listen, and press Save&#8230;
 
 Some things are left out on purpose. In a PDF, running headers, page numbers, footnotes and figure captions aren't read, and a paragraph split by a page break is joined back together. In a Word document, tables, text boxes, headers, footers, footnotes and comments aren't read. In a Markdown (.md) file, the formatting marks such as # and * aren't read.
 
-Tables in a PDF aren't recognised, so their cells are read one after another and may not make sense aloud.
+Tables in a PDF aren't recognised, so their cells are read one after another and may not make sense aloud. Cells holding only numbers may be left out, so check the text pane before saving a document with tables.
 
 Nothing you do here changes the document itself.</value>
   </data>
@@ -267,7 +267,7 @@ Nothing you do here changes the document itself.</value>
 
 Text recognition needs a Windows language that includes it. If none is installed, the app says so: in Settings, open Time &amp; language &gt; Language &amp; region and add your language, then add the document again.
 
-Very faint or very small writing may not be recognised, and tables aren't recognised here either.</value>
+Very faint or very small writing may not be recognised. A scanned table is read a column at a time, and some of its cells may be left out, so check the text pane before saving.</value>
   </data>
   <data name="HelpDocumentListTitle" xml:space="preserve"><value>The document list</value></data>
   <data name="HelpDocumentListBody" xml:space="preserve">

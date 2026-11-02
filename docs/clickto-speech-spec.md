@@ -292,7 +292,9 @@ opportunity to notice the extraction went wrong, and it costs nothing to display
   row at a time, and a column at a time for one written that way. A cell of figures alone ("1,200",
   "£38") has no letter and is dropped, so a table of amounts reads as its labels only ("Branch,
   Budget, Spent, Bristol, Cardiff…"). Seen at M2 and not rechecked: a paragraph that runs into a
-  table can take its first row with it. Detecting and skipping tables is open work. Checked
+  table can take its first row with it. Detecting and skipping tables is open work; reading figure
+  cells is after 1.0.0 (Gavin, 2026-11-02), and Help's "Checking the text" warns that cells holding
+  only numbers may be left out. Checked
   2026-11-02 with `--text` on PdfPig-made PDFs
   (one row-by-row table of names, one of amounts with and without rules, one with cells wrapped to
   two lines, and the amounts written a column at a time); not checked on a table from Word or
@@ -355,7 +357,8 @@ people.
   the rest (a cell wrapped to two lines) splits a column in two, and a part holding only figures is
   dropped as on a text layer: the amounts survive only in the part with the column's heading.
   And where the cells outnumber the prose lines, cells can be dropped as small (above): a table of
-  names and roles, 15 cells between two 2-line paragraphs, kept only "Secretary". Checked
+  names and roles, 15 cells between two 2-line paragraphs, kept only "Secretary". Help's "Scanned
+  PDFs" says a scanned table is read a column at a time and some cells may be left out. Checked
   2026-11-02 with `--text` on the text-layer test PDFs above, each rendered to a picture alone on
   its page. Otherwise
   not handled: a letterhead's
