@@ -279,15 +279,24 @@ opportunity to notice the extraction went wrong, and it costs nothing to display
   whole word appears elsewhere, and kept if the hyphenated form does or both halves are words of
   their own; otherwise it is joined. Fragments either side of a break never count as words.
 - **Footnotes, chart labels and captions are skipped silently.** Text under 0.85× the body size
-  is dropped line by line; a block starting "Figure n." / "Table n:" is dropped. The "spoken
+  is dropped line by line; a block starting "Figure n." / "Table n:" is dropped, and so is a block
+  with no letter in it (a chart's "0 10 20"; also a table cell of figures, below). The "spoken
   marker" above is not done: a marker per figure was judged worse to listen to than nothing.
 - **Page breaks are not kept.** A paragraph cut by a page or column break is joined back into one,
   and `DocumentBlock` carries no page number, so the preview shows none. A pause at every page
   turn would fall mid-sentence.
 - **Columns are read in order, not warned about.** Reading order handled the two-column paper,
   so no multi-column warning exists.
-- **Not handled: tables.** A table is read cell by cell, row by row, and a paragraph that runs
-  into a table can take its first row with it. Detecting and skipping tables is open work.
+- **Not handled: tables.** Docstrum makes each cell a block of its own, so it is read as a paragraph
+  of its own, in the order the file wrote the cells: row by row, cell by cell, for a file written a
+  row at a time, and a column at a time for one written that way. A cell of figures alone ("1,200",
+  "£38") has no letter and is dropped, so a table of amounts reads as its labels only ("Branch,
+  Budget, Spent, Bristol, Cardiff…"). Seen at M2 and not rechecked: a paragraph that runs into a
+  table can take its first row with it. Detecting and skipping tables is open work. Checked
+  2026-11-02 with `--text` on PdfPig-made PDFs
+  (one row-by-row table of names, one of amounts with and without rules, one with cells wrapped to
+  two lines, and the amounts written a column at a time); not checked on a table from Word or
+  another producer.
 
 Validated on 2026-10-06 against an IPCC report (42 pages: running header, page numbers, side
 tab, footnotes, infographics), a two-column CVPR paper, and Internet Archive's OCR'd scan of
@@ -329,7 +338,10 @@ people.
   letters ("contract.", 33 px against 55) would be dropped as small print, and a page scanned at
   9.6 pt beside 13 pt pages was dropped whole. Each line is sized against its own page's usual line
   height, never below it, and that height is given the document's body size (12 pt with no text
-  layer at all): a much larger line can still be a heading, no line is dropped for being small.
+  layer at all): a much larger line can still be a heading. A line is dropped for being small only
+  when the usual line on its page is not the prose's: where a table's short cells outnumber the
+  prose lines, the prose is sized up and becomes the body size, and cells without a tall letter or
+  descender fall under M2's 0.85× cut (tables, below).
 - **Measured:** about 0.5 s a page (the letter's 3 pages in 2.3 s with start-up; the 40-page scan
   in 20 s), so a 568-page book scan would take about 5 minutes (not run). A document row shows
   "Recognising text: 12 of 40 scanned pages" meanwhile; the count is of scanned pages alone. The M2
@@ -337,7 +349,16 @@ people.
   gave nothing kept.
 - **Removing a document stops its OCR** before the next page (CPU went from a full core to none),
   and so does closing the window. Undoing the removal reads it again from the start.
-- **Not handled:** tables read as one column then the next, as for a text layer; a letterhead's
+- **Not handled: tables, read differently from a text layer.** The engine returns a table a column
+  at a time, and a column's cells form one block, so each column is read as one run-on paragraph
+  ("Branch Bristol Cardiff Leeds York", then "Budget 1,200 900 1,500 700"). A row gap taller than
+  the rest (a cell wrapped to two lines) splits a column in two, and a part holding only figures is
+  dropped as on a text layer: the amounts survive only in the part with the column's heading.
+  And where the cells outnumber the prose lines, cells can be dropped as small (above): a table of
+  names and roles, 15 cells between two 2-line paragraphs, kept only "Secretary". Checked
+  2026-11-02 with `--text` on the text-layer test PDFs above, each rendered to a picture alone on
+  its page. Otherwise
+  not handled: a letterhead's
   right-hand block can follow the salutation; a logo's lettering is read ("C CAMERON DESIGN AND
   CONSTRUCTION"); upside-down pages; a scan in a language the user's profile lacks is read with
   the profile's language (not tested).
@@ -713,7 +734,7 @@ don't sandbox a `runFullTrust` app.
 - [x] Source documents are byte-identical after every operation (re-walked with Read aloud in place of the previews: installed 0.7.20 passed Gavin's testing, 2026-10-31. Passed on 0.7.11: .md, .txt, .docx, .pdf hashed before and after Core extraction, estimates, 7 conversions and 4 cancels, and the installed app's previews, 4 saves and 3 cancels, identical, 2026-10-28)
 - [x] A document with no extractable text is reported clearly, not as a silent audio file (0.7.11 app, whitespace-only .txt: row reads "Can't be read aloud", text pane "This document has no text to read aloud.", and both saves listed it as skipped and wrote no file for it, 2026-10-28)
 - [x] Package declares no network capability, and the code calls no networking API (0.7.11 manifest: `runFullTrust` only; no System.Net, sockets, WinHTTP/WinINet or Windows.Web in the source, Bureau.Common or shell extension; packages are PdfPig, OpenXml, System.Speech, MVVM Toolkit, WindowsAppSDK, WIL; URIs are handed to Windows only (ms-settings, Store page, mailto); Store rating dialog only when installed from the Store, 2026-10-28)
-- [ ] Help opens from the ? button and F1, works offline, and doesn't stop or start Read aloud (built in 0.7.22, checked in the dev build 2026-10-31; to tick from the installed package)
+- [x] Help opens from the ? button and F1, works offline, and doesn't stop or start Read aloud (installed 0.7.22: the ? button, F1, every topic and the theme switch, Gavin, installed package, 2026-11-02; in the dev build F1 during Read aloud left it playing, 2026-10-31)
 - [ ] Passes Windows App Certification Kit
 
 ---
