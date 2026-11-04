@@ -305,9 +305,11 @@ Reading carries on while the window is minimised. Documents added while reading 
   <data name="HelpMoreVoicesBody" xml:space="preserve">
     <value>The app comes with no voices of its own: it uses the voices installed in Windows.
 
-Get more voices, below the Play and Stop buttons, opens Windows' speech settings. Voices you add there appear in the list, tagged Windows, the next time you open the app.
+Get more voices, below the Play and Stop buttons, opens Windows' speech settings (Settings &gt; Time &amp; language &gt; Speech). Under Manage voices, Add voices adds Microsoft's standard voices for the languages you choose. They appear in the list, tagged Windows, the next time you open the app.
 
-Voices from other makers that work with Windows desktop programs (often called SAPI 5 voices) appear tagged Desktop. Install the voice, then open the app again. For example, the free RHVoice voices: on its download page, choose the voice for other Windows programs, not the version for NVDA.
+Narrator's natural voices (such as Aria, Guy and Jenny) can't be used. Windows makes them available to Narrator only, so they don't appear in the list.
+
+Voices from other makers that work with Windows desktop programs (often called SAPI 5 voices) appear tagged Desktop. Install the voice, then open the app again.
 
 Only 64-bit voices appear. A voice that installs for 32-bit programs only isn't listed.</value>
   </data>
@@ -349,7 +351,7 @@ No text was found in this PDF: it is probably a scan. See Scanned PDFs.
 
 A voice couldn't speak: the message names the voice. Try another; if one never works, reinstalling it may help.
 
-A voice is missing from the list: open the app again after installing it. Only 64-bit voices appear; see Getting more voices.
+A voice is missing from the list: open the app again after installing it. Narrator's natural voices can't be used, and only 64-bit voices appear; see Getting more voices.
 
 Skipped files: the app reads .txt, .md, .docx and .pdf documents. Other files, and documents already in the list, are skipped and named in the message at the bottom.
 

@@ -385,6 +385,11 @@ Two consequences that decide the product:
    solely to bridge that gap, which is the clearest possible evidence of the limitation. If we
    used only the WinRT API, our quality ceiling would be the older Microsoft David/Zira-class
    voices and reviews would punish us for it.
+   **Confirmed 2026-11-04 (Gavin's test pass):** with Aria, Guy and Jenny installed through
+   Narrator, none appears in the app. Neither `SpeechSynthesizer.AllVoices` nor SAPI5's
+   `GetInstalledVoices()` returns them, and `VoiceList.Merge` filters nothing else out. Decided:
+   no adapter or workaround; the voice guide, Help and the listing say plainly that Narrator's
+   natural voices can't be used.
 
 2. **Third-party SAPI5 voices are a real, mature ecosystem** — CereProc, Acapela, Ivona,
    eSpeak NG and others install into SAPI5 and appear in the Control Panel's Text-to-Speech
