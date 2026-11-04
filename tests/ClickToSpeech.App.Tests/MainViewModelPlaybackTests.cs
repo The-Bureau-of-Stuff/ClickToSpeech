@@ -1,4 +1,5 @@
 using ClickToSpeech.App.Playback;
+using ClickToSpeech.App.State;
 using ClickToSpeech.App.ViewModels;
 using ClickToSpeech.Core.Audio;
 using ClickToSpeech.Core.Documents;
@@ -35,6 +36,9 @@ public sealed class MainViewModelPlaybackTests : IDisposable
     private readonly FakeProvider provider = new();
     private readonly FakePlayer player = new();
     private readonly string folder = Directory.CreateTempSubdirectory("ClickToSpeechPlaybackTests").FullName;
+
+    // A save's progress line needs the app's strings, which ResourceLoader can't load under the test host.
+    public MainViewModelPlaybackTests() => AppStrings.UseForTests(AppResw.Load());
 
     public void Dispose() => Directory.Delete(folder, recursive: true);
 
@@ -546,15 +550,101 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         _ = viewModel.PlayOrPauseAsync();
         await WaitUntilAsync(() => player.Streams.Count == 1);
         Assert.True(viewModel.CanSave);
+        using var cancellation = new CancellationTokenSource();
 
-        // Not awaited: the save goes on to its progress text, which reads the app's strings, and those
-        // can't be loaded under the test host. Stopping comes before any of that.
-        _ = viewModel.SaveOneFileAsync(Path.Combine(Path.GetTempPath(), "never-written.wav"), CancellationToken.None);
+        Task<SaveResult> save = viewModel.SaveOneFileAsync(Path.Combine(folder, "never-written.wav"), cancellation.Token);
 
         Assert.False(viewModel.IsPlaying);
         Assert.Equal(1, player.StopCount);
         Assert.Equal(0, await player.Streams[0].ReadAsync(new short[100], CancellationToken.None).WaitAsync(Timeout));
+        cancellation.Cancel();
+        await save.WaitAsync(Timeout);
     });
+
+    // Editing is locked for the whole of a save (Gavin 2026-11-04), and so is Play, which would wait on
+    // the engine the save is using. Bravo was moved first, so Undo has a step it could take.
+    [Fact]
+    public void Edits_WhileSaving_AreIgnored() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await CreateViewModelReadyToSaveAsync(AlphaDocument, BravoDocument);
+        DocumentItem alpha = viewModel.Documents[0];
+        DocumentItem bravo = viewModel.Documents[1];
+        viewModel.MoveSelected([bravo], -1);
+        string another = Path.Combine(folder, "another.txt");
+        File.WriteAllText(another, "Another document.");
+        var synthesised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Ready = _ => synthesised.Task;
+        using var cancellation = new CancellationTokenSource();
+        Task<SaveResult> save = viewModel.SaveOneFileAsync(Path.Combine(folder, "saved.wav"), cancellation.Token);
+        Assert.False(viewModel.CanEdit);
+
+        viewModel.Undo();
+        viewModel.MoveSelected([bravo], 1);
+        viewModel.RemoveSelected([alpha]);
+        viewModel.ReverseOrder();
+        viewModel.ApplySort(SortOrder.NameNatural);
+        await viewModel.AddFilesAsync([another], []);
+        await viewModel.PlayOrPauseAsync();
+        await viewModel.PlayFromParagraphAsync(0);
+
+        Assert.Equal([bravo, alpha], viewModel.Documents);
+        Assert.False(viewModel.IsPlaying);
+        Assert.False(viewModel.CanPlay);
+        Assert.Empty(player.Streams);
+        cancellation.Cancel();
+        await save.WaitAsync(Timeout);
+    });
+
+    [Fact]
+    public void Editing_AfterACancelledSave_ComesBack() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await CreateViewModelReadyToSaveAsync(AlphaDocument, BravoDocument);
+        var synthesised = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.Ready = _ => synthesised.Task;
+        using var cancellation = new CancellationTokenSource();
+        Task<SaveResult> save = viewModel.SaveOneFileAsync(Path.Combine(folder, "saved.wav"), cancellation.Token);
+        Assert.False(viewModel.CanEdit);
+
+        cancellation.Cancel();
+        SaveResult result = await save.WaitAsync(Timeout);
+
+        Assert.True(result.WasCancelled);
+        AssertEditingIsBack(viewModel);
+    });
+
+    [Fact]
+    public void Editing_AfterAFailedSave_ComesBack() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await CreateViewModelReadyToSaveAsync(AlphaDocument, BravoDocument);
+        provider.Ready = _ => Task.FromException(new InvalidOperationException("The engine broke."));
+
+        SaveResult result = await viewModel.SaveOneFileAsync(Path.Combine(folder, "saved.wav"), CancellationToken.None)
+            .WaitAsync(Timeout);
+
+        Assert.NotNull(result.Failure);
+        Assert.False(result.WasCancelled);
+        AssertEditingIsBack(viewModel);
+    });
+
+    private static void AssertEditingIsBack(MainViewModel viewModel)
+    {
+        Assert.False(viewModel.IsSaving);
+        Assert.True(viewModel.CanEdit);
+        Assert.True(viewModel.CanPlay);
+        DocumentItem alpha = viewModel.Documents[0];
+        viewModel.RemoveSelected([alpha]);
+        Assert.DoesNotContain(alpha, viewModel.Documents);
+    }
+
+    // Saved as WAV, which needs no encoder, once the voice is timed: the save's estimate then reuses that
+    // timing, so a save held in Ready is held in its first segment, with the save already under way.
+    private async Task<MainViewModel> CreateViewModelReadyToSaveAsync(params IReadOnlyList<DocumentBlock>?[] documents)
+    {
+        MainViewModel viewModel = CreateViewModel(documents);
+        viewModel.OutputFormat = AudioFormat.Wav;
+        await WaitUntilAsync(() => viewModel.Documents[0].EstimatedDuration is not null);
+        return viewModel;
+    }
 
     // Paragraphs two to four are already synthesised with Zira when the voice changes; what is heard
     // after paragraph one must be Mark all the same.

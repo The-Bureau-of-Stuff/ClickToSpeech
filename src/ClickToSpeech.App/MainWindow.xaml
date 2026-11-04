@@ -75,11 +75,13 @@
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <Button
                     x:Uid="UndoButton"
+                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                     Click="UndoButton_Click"
                     Background="{ThemeResource AppToolbarButtonBackgroundBrush}"
                     BorderBrush="{ThemeResource AppToolbarButtonBorderBrush}"/>
                 <SplitButton
                     x:Uid="SortButton"
+                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                     Background="{ThemeResource AppToolbarButtonBackgroundBrush}"
                     BorderBrush="{ThemeResource AppToolbarButtonBorderBrush}"
                     Click="SortButton_Click">
@@ -149,7 +151,7 @@
                 <!-- Spec §4.5's options. Wraps rather than clipping when the window is narrow. The
                      selections are set from code (ComboBox.SelectedIndex has no enum binding). -->
                 <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="216">
-                    <ComboBox x:Name="FormatComboBox" x:Uid="FormatComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="FormatComboBox_SelectionChanged">
+                    <ComboBox x:Name="FormatComboBox" x:Uid="FormatComboBox" Width="200" Margin="0,0,0,4" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" SelectionChanged="FormatComboBox_SelectionChanged">
                         <ComboBoxItem x:Uid="FormatMp3Item"/>
                         <ComboBoxItem x:Uid="FormatM4aItem"/>
                         <ComboBoxItem x:Uid="FormatWavItem"/>
@@ -164,11 +166,11 @@
                         <ComboBoxItem x:Uid="QualitySpokenItem"/>
                         <ComboBoxItem x:Uid="QualityStandardItem"/>
                     </ComboBox>
-                    <ComboBox x:Name="GroupingComboBox" x:Uid="GroupingComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="GroupingComboBox_SelectionChanged">
+                    <ComboBox x:Name="GroupingComboBox" x:Uid="GroupingComboBox" Width="200" Margin="0,0,0,4" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" SelectionChanged="GroupingComboBox_SelectionChanged">
                         <ComboBoxItem x:Uid="GroupingOneFileItem"/>
                         <ComboBoxItem x:Uid="GroupingFilePerDocumentItem"/>
                     </ComboBox>
-                    <ComboBox x:Name="LocationComboBox" x:Uid="LocationComboBox" Width="200" Margin="0,0,0,4" SelectionChanged="LocationComboBox_SelectionChanged">
+                    <ComboBox x:Name="LocationComboBox" x:Uid="LocationComboBox" Width="200" Margin="0,0,0,4" IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}" SelectionChanged="LocationComboBox_SelectionChanged">
                         <ComboBoxItem x:Uid="LocationAskItem"/>
                         <ComboBoxItem x:Uid="LocationBesideDocumentsItem"/>
                     </ComboBox>
@@ -270,7 +272,7 @@
                         Padding="0,0,0,64"
                         ItemsSource="{x:Bind ViewModel.Documents}"
                         SelectionMode="Extended"
-                        CanReorderItems="True"
+                        CanReorderItems="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                         AllowDrop="True"
                         SelectionChanged="DocumentsListView_SelectionChanged">
                         <ListView.ItemContainerStyle>
@@ -325,10 +327,13 @@
                                                 <TextBlock Text="{x:Bind FormatLabel}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                             </Border>
 
+                                            <!-- {Binding} through the list: x:Bind in an item
+                                                 template can't reach the view model. -->
                                             <Button
                                                 x:Uid="RemoveDocumentButton"
                                                 Grid.Column="3"
                                                 Tag="{x:Bind}"
+                                                IsEnabled="{Binding DataContext.CanEdit, ElementName=DocumentsListView}"
                                                 Click="RemoveDocumentButton_Click"
                                                 Style="{StaticResource IconButtonStyle}"
                                                 VerticalAlignment="Center">
@@ -364,6 +369,7 @@
                         VerticalAlignment="Bottom"
                         Margin="0,0,12,8"
                         KeepAbove="{x:Bind Messages}"
+                        IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                         Click="AddDocumentsButton_Click"/>
                 </Grid>
 
@@ -410,6 +416,7 @@
                                 x:Uid="VoiceComboBox"
                                 Grid.ColumnSpan="2"
                                 HorizontalAlignment="Stretch"
+                                IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                                 ItemsSource="{x:Bind ViewModel.Voices, Mode=OneWay}"
                                 SelectedItem="{x:Bind ViewModel.SelectedVoice, Mode=TwoWay}">
                                 <ComboBox.ItemTemplate>
@@ -469,6 +476,7 @@
                                     TickFrequency="0.5"
                                     TickPlacement="Outside"
                                     IsThumbToolTipEnabled="False"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                                     Value="{x:Bind ViewModel.Rate, Mode=TwoWay}"/>
                             </StackPanel>
 
@@ -486,6 +494,7 @@
                                     TickPlacement="Outside"
                                     SnapsTo="Ticks"
                                     IsThumbToolTipEnabled="False"
+                                    IsEnabled="{x:Bind ViewModel.CanEdit, Mode=OneWay}"
                                     Value="{x:Bind ViewModel.PitchStep, Mode=TwoWay}"/>
                             </StackPanel>
 

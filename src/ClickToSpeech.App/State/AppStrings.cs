@@ -7,7 +7,11 @@ namespace ClickToSpeech.App.State;
 // initializer would run as soon as a test touched the class (Bureau.Common lessons.md → Strings).
 public static class AppStrings
 {
-    private static ResourceLoader? loader;
+    private static Func<string, string>? getString;
 
-    public static string Get(string key) => (loader ??= new ResourceLoader()).GetString(key);
+    public static string Get(string key) => (getString ??= new ResourceLoader().GetString)(key);
+
+    // The tests' way in, for code that can't run without its strings (a save's progress line): they
+    // hand over the .resw's own values, read from the source (AppResw).
+    internal static void UseForTests(IReadOnlyDictionary<string, string> strings) => getString = key => strings[key];
 }

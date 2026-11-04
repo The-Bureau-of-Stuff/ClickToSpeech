@@ -514,11 +514,12 @@ public sealed partial class MainWindow : Window
     }
 
     // Only drags carrying files: the list's own reorder carries none, and keeps its own handling.
+    // Refused while saving, so the pointer shows no drop rather than one that does nothing.
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
         if (e.DataView.Contains(StandardDataFormats.StorageItems))
         {
-            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.AcceptedOperation = ViewModel.CanEdit ? DataPackageOperation.Copy : DataPackageOperation.None;
         }
     }
 

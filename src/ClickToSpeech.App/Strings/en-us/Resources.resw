@@ -299,7 +299,7 @@ A change of voice, speed or pitch while reading is heard from the next paragraph
 
 The text pane keeps the paragraph being read in view. If you scroll it yourself, it waits a few seconds before following again.
 
-Reading carries on while the window is minimised. Documents added while reading are read after the others. Sorting or reordering the list, Undo, removing a document from the part of the list being read, Save&#8230; and closing the window all stop reading.</value>
+Reading carries on while the window is minimised. Documents added while reading are read after the others. Sorting or reordering the list, Undo, removing a document from the part of the list being read, Save&#8230; and closing the window all stop reading. Play is off until saving ends.</value>
   </data>
   <data name="HelpMoreVoicesTitle" xml:space="preserve"><value>Getting more voices</value></data>
   <data name="HelpMoreVoicesBody" xml:space="preserve">
@@ -333,7 +333,9 @@ Save to: Ask each time, or Next to the documents, which saves without asking and
 
 File names: with one file per document, 01 Document name numbers the files, so a phone or a car plays them in the list's order.
 
-Each file is tagged with a title (the document's name, or the file's name for several documents in one file), an artist (the voice) and an album (ClickTo: Speech), so it shows properly in a music player. When saving is done, the message at the bottom offers Show in folder, and Open for a single file. A document that couldn't be read is left out and named in the message.</value>
+Each file is tagged with a title (the document's name, or the file's name for several documents in one file), an artist (the voice) and an album (ClickTo: Speech), so it shows properly in a music player. When saving is done, the message at the bottom offers Show in folder, and Open for a single file. A document that couldn't be read is left out and named in the message.
+
+While a save runs, the list, the voice, speed and pitch, and the options can't be changed, and Play is off: the save is using the voice. You can still scroll, and select a document to see its text. Everything comes back when the save ends, whether it finished, was cancelled or failed.</value>
   </data>
   <data name="HelpProgressTitle" xml:space="preserve"><value>Progress and Cancel</value></data>
   <data name="HelpProgressBody" xml:space="preserve">

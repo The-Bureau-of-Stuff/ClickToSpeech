@@ -179,7 +179,9 @@ public partial class MainViewModel : ObservableObject
     // Segoe Fluent Icons: Pause while it sounds, Play otherwise.
     public string PlayButtonGlyph => IsSounding ? "\uE769" : "\uE768";
 
-    public bool CanPlay => IsPlaying || (SelectedVoice is not null && DocumentToPlay() is not null);
+    // Off while saving: the save speaks through the same engine, whose calls are serialised (spec §4.4),
+    // so each would stall the other.
+    public bool CanPlay => !IsSaving && (IsPlaying || (SelectedVoice is not null && DocumentToPlay() is not null));
 
     // What is left to play, from the paragraph heard to the end of the last document queued; null when
     // nothing plays or the voice isn't timed yet.
@@ -235,15 +237,23 @@ public partial class MainViewModel : ObservableObject
     private FileNaming _naming;
 
     // WAV is the lossless preset, so it has no bitrate to choose.
-    public bool CanChooseQuality => OutputFormat != AudioFormat.Wav;
+    public bool CanChooseQuality => CanEdit && OutputFormat != AudioFormat.Wav;
 
-    public bool CanChooseNaming => Grouping == OutputGrouping.FilePerDocument;
+    public bool CanChooseNaming => CanEdit && Grouping == OutputGrouping.FilePerDocument;
 
     public AudioEncoding Encoding => new(OutputFormat, Quality);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSave))]
+    [NotifyPropertyChangedFor(nameof(CanEdit))]
+    [NotifyPropertyChangedFor(nameof(CanPlay))]
+    [NotifyPropertyChangedFor(nameof(CanChooseQuality))]
+    [NotifyPropertyChangedFor(nameof(CanChooseNaming))]
     private bool _isSaving;
+
+    // Editing is locked for the whole of a save in every ClickTo app (Gavin 2026-11-04): the list,
+    // Undo, the voice and the options. Scrolling and choosing the document shown stay usable.
+    public bool CanEdit => !IsSaving;
 
     // The progress row: the share of segments done, and spec §4.5's "12 min of 47 min".
     [ObservableProperty]
@@ -316,6 +326,11 @@ public partial class MainViewModel : ObservableObject
     // have no path on disk.
     public async Task AddFilesAsync(IReadOnlyList<string> paths, IReadOnlyList<string> skippedNames)
     {
+        if (!CanEdit)
+        {
+            return;
+        }
+
         DocumentSelection selection = await Task.Run(() => DocumentSelection.Expand(paths));
         List<SkippedItem> skipped = CantBeRead([.. skippedNames, .. selection.SkippedNames]);
         List<DocumentItem> added = AppendNew(selection.FilePaths, skipped);
@@ -541,6 +556,11 @@ public partial class MainViewModel : ObservableObject
 
     public void ApplySort(SortOrder order)
     {
+        if (!CanEdit)
+        {
+            return;
+        }
+
         CurrentSortOrder = order;
         ApplyOrder(order == SortOrder.DateModified
             ? Documents.OrderBy(item => item.FileModifiedUtc).ToList()
@@ -552,6 +572,11 @@ public partial class MainViewModel : ObservableObject
     // Clear and re-add under _suppressCollectionTracking, so the whole reorder is one undo step.
     private void ApplyOrder(List<DocumentItem> newOrder)
     {
+        if (!CanEdit)
+        {
+            return;
+        }
+
         StopPlayback();
         List<DocumentItem> previous = Documents.ToList();
         ReplaceAll(newOrder);
@@ -572,6 +597,11 @@ public partial class MainViewModel : ObservableObject
 
     public void RemoveSelected(IReadOnlyList<DocumentItem> selected)
     {
+        if (!CanEdit)
+        {
+            return;
+        }
+
         List<(DocumentItem Item, int Index)> removed = selected
             .Select(item => (Item: item, Index: Documents.IndexOf(item)))
             .Where(x => x.Index >= 0)
@@ -615,7 +645,7 @@ public partial class MainViewModel : ObservableObject
     // at the end in that direction, nothing moves rather than only some of it.
     public void MoveSelected(IReadOnlyList<DocumentItem> selected, int delta)
     {
-        if (delta is not (-1 or 1))
+        if (!CanEdit || delta is not (-1 or 1))
         {
             return;
         }
@@ -674,7 +704,7 @@ public partial class MainViewModel : ObservableObject
     // Removing stops it only for a document it was given (StopPlaybackOfAny).
     public void Undo()
     {
-        if (_undoStack.TryPop(out Action? action))
+        if (CanEdit && _undoStack.TryPop(out Action? action))
         {
             StopPlayback();
             action?.Invoke();
@@ -688,9 +718,11 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // The list's own drag-reorder changed Documents; record the inverse ourselves. Not
-        // verified which form WinUI's ListView uses: one Move, or a Remove then an Add of the same
-        // document, as UWP's did. Both become one undo step.
+        // The list's own drag-reorder changed Documents; record the inverse ourselves. WinUI's ListView
+        // sends a Remove then an Add of the same document, never a Move (Bureau.Common lessons.md →
+        // List drag-reorder); the Move case is kept for Documents.Move from anywhere else. Either is
+        // one undo step. Recorded here, not from DragItemsStarting, which a list without CanDragItems
+        // doesn't raise.
         if (e.Action == NotifyCollectionChangedAction.Move)
         {
             StopPlayback();
@@ -939,18 +971,20 @@ public partial class MainViewModel : ObservableObject
         int segmentCount = files.Sum(file => file.Segments.Count);
         List<string> unreadableNames = Documents.Where(item => item.HasError).Select(item => item.FileName).ToList();
 
-        // Shown at once, then again with the total: the first save at a new voice or rate times it now.
+        // Set before the try, cleared in its finally: editing is locked while it is set (CanEdit), so
+        // nothing may leave it set.
         IsSaving = true;
         TimeSpan? estimate = null;
-        ShowProgress(0, TimeSpan.Zero, null);
-        estimate = await EstimateTotalAsync(files, voice);
-        ShowProgress(0, TimeSpan.Zero, null);
-
         var saved = new List<string>();
         int segmentsBefore = 0;
         TimeSpan writtenBefore = TimeSpan.Zero;
         try
         {
+            // Shown at once, then again with the total: the first save at a new voice or rate times it now.
+            ShowProgress(0, TimeSpan.Zero, null);
+            estimate = await EstimateTotalAsync(files, voice);
+            ShowProgress(0, TimeSpan.Zero, null);
+
             foreach (PlannedFile file in files)
             {
                 string path = await Task.Run(file.ChoosePath, cancellationToken);
@@ -1166,7 +1200,7 @@ public partial class MainViewModel : ObservableObject
     // alone. Faults are reported as they happen; the audio already made still plays to the end.
     private async Task PlayFromAsync(DocumentItem document, int block)
     {
-        if (SelectedVoice?.Voice is not Voice voice)
+        if (IsSaving || SelectedVoice?.Voice is not Voice voice)
         {
             return;
         }
