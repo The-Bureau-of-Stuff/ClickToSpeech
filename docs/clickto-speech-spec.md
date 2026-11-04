@@ -598,6 +598,11 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   Windows reads in the system's ANSI code page: a character outside it is written as "?".
 - **Enter saves** from anywhere except a button or combo box, which act on Enter themselves, and
   while a dialog, menu or drop-down is open.
+- **A save locks editing for its whole length** (Gavin 2026-11-04, as the other apps do): the
+  Documents list (add, remove, reorder, sort, Undo), the voice, speed and pitch, and the options
+  can't be changed until it ends, cancelled or failed. The text pane still scrolls and its text can
+  still be selected. Play is off too: engine calls are serialised (§4.4), so playing would wait on
+  the engine the save is using.
 
 **Decided for Read aloud** (Gavin 2026-10-29 and 2026-10-30, built in 0.7.15–0.7.19):
 
@@ -634,7 +639,7 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   paragraph heard to the end of the last document queued.
 - **Documents added while playing join the end** of what plays, once read. Reordering, Undo, and
   removing a document that is playing or still to play stop playback; Save stops it and then
-  saves (Save is never disabled for it). Minimised it plays on; closing the window stops it.
+  saves (Save is never disabled for it), and Play is off until the save ends. Minimised it plays on; closing the window stops it.
 - **Removing a document higher up the list than the one Play started on leaves reading going**:
   it was never going to be read (Gavin 2026-10-31).
 - **Space doesn't play or pause** with focus on a button (the Sort split button included), a

@@ -626,6 +626,25 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         AssertEditingIsBack(viewModel);
     });
 
+    // The save's first act is its progress line, before any engine call; with its string missing it throws
+    // there. That has to be inside the save's try too, or editing stays locked for good.
+    [Fact]
+    public void Editing_AfterASaveFailingBeforeItsFirstSegment_ComesBack() => SingleThreadContext.Run(async () =>
+    {
+        MainViewModel viewModel = await CreateViewModelReadyToSaveAsync(AlphaDocument, BravoDocument);
+        Dictionary<string, string> strings = AppResw.Load();
+        strings.Remove("SaveProgressNoTotalFormat");
+        AppStrings.UseForTests(strings);
+        int callsBeforeSave = provider.Calls.Count;
+
+        SaveResult result = await viewModel.SaveOneFileAsync(Path.Combine(folder, "saved.wav"), CancellationToken.None)
+            .WaitAsync(Timeout);
+
+        Assert.IsType<KeyNotFoundException>(result.Failure);
+        Assert.Equal(callsBeforeSave, provider.Calls.Count);
+        AssertEditingIsBack(viewModel);
+    });
+
     private static void AssertEditingIsBack(MainViewModel viewModel)
     {
         Assert.False(viewModel.IsSaving);
