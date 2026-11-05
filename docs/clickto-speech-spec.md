@@ -798,7 +798,11 @@ don't sandbox a `runFullTrust` app.
 - Screenshots should show the voice list with several voices visible — choice is the selling point
 - About-box third-party list: System.Speech (MIT), DocumentFormat.OpenXml (MIT), PdfPig
   (Apache 2.0), plus CommunityToolkit.Mvvm and WIL from the ported app layer and anything
-  `Bureau.Common` brings. Credit what the build actually contains.
+  `Bureau.Common` brings. Credit what the build actually contains. **Done 2026-11-05**
+  (`MainWindow.xaml`, `AboutDialog.ThirdPartyNotices`): the five packages, one shared MIT
+  notice, and for PdfPig its NOTICES text and its whole LICENSE (Apache 2.0 plus the EXTERNAL
+  COMPONENTS licences), checked against the packages and repos on 2026-11-05. `Bureau.Common` brings nothing beyond the
+  Windows App SDK, which is a framework package Windows installs and isn't credited
 - Age rating answers carry over unchanged
 
 ---
