@@ -617,7 +617,11 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   Play after it starts again (no resume point). **Space** plays and pauses from anywhere except a
   control that uses Space itself (a button, a combo box, the list, a focused paragraph) and while
   a dialog, menu or drop-down is open; the Play button's tooltip names it. No media keys or system
-  media controls in 1.0 (§8).
+  media controls in 1.0 (§8). **The app stays out of Windows' media controls panel on purpose**
+  (Gavin 2026-11-05): `MediaPlayer` joins it by default, and its buttons would drive the player
+  past `MainViewModel`, so the app's buttons and word highlight would fall out of step (after Stop
+  its Play did nothing). `MediaPlaybackPlayer` turns `CommandManager` off, which also keeps media
+  keys away.
 - **Previous and next paragraph** count from the paragraph heard and cross from one document to
   the next. No seek bar. **A click on a paragraph**, or Enter or Space on a focused one, plays
   from it at once, playing or not; a double-click to select a word starts it once.

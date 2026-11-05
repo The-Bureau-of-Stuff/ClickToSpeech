@@ -28,6 +28,10 @@ public sealed class MediaPlaybackPlayer : IPlaybackPlayer
     public MediaPlaybackPlayer(DispatcherQueue dispatcherQueue)
     {
         _dispatcherQueue = dispatcherQueue;
+
+        // Keeps the app out of Windows' media controls and away from media keys: Speech has its own
+        // controls, and the panel's buttons would drive the player behind MainViewModel's back.
+        _player.CommandManager.IsEnabled = false;
         _player.MediaEnded += OnMediaEnded;
         _positionTimer = dispatcherQueue.CreateTimer();
         _positionTimer.Interval = PositionInterval;
