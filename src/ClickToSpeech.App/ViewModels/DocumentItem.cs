@@ -67,6 +67,10 @@ public partial class DocumentItem : ObservableObject
     // again. Kept here, not in a list of the view model's, so it goes when the document does.
     public bool ReadWasStopped { get; set; }
 
+    // A protected PDF that didn't open, taken off the list for good: an undo step recorded while it
+    // was listed must not put it back.
+    public bool WasLeftOut { get; set; }
+
     // Null until the current voice has been timed, and for a document with no text.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DetailText))]

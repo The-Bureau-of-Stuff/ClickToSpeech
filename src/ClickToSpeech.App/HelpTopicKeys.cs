@@ -10,6 +10,7 @@ public static class HelpTopicKeys
         "HelpGettingStarted",
         "HelpCheckingText",
         "HelpScannedPdfs",
+        "HelpPasswordPdfs",
         "HelpDocumentList",
         "HelpChoosingVoice",
         "HelpListening",

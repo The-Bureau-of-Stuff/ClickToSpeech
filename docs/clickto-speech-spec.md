@@ -366,6 +366,51 @@ people.
   CONSTRUCTION"); upside-down pages; a scan in a language the user's profile lacks is read with
   the profile's language (not tested).
 
+**Decided before 1.0.0, password-protected PDFs (Gavin 2026-11-09, matching ClickTo: Images)**
+(`PdfReader`, `ScannedPageReader`, `MainViewModel.ReadOrAskPasswordAsync`,
+`MainWindow.AskPasswordAsync`).
+
+- **A PDF that needs a password prompts once, naming the file:** "Password needed", Open (default,
+  so Enter submits) and Skip. The user or the owner password opens it, and it is then a document
+  like any other. A permissions-only PDF (empty user password) opens with no prompt.
+- **Skip, or a wrong password (no second try), leaves it out.** Its row goes, with no undo step of
+  its own, and the message bar's skipped row names it with the reason. Not an error row. It holds
+  back the rating prompt for the session, unlike a duplicate or an unsupported file. Undo steps
+  recorded while it was listed cope with it being gone: they move documents by identity, not index,
+  and a sort's undo doesn't bring it back. Playback waiting on it carries on to the next document.
+- **Passwords are never persisted:** not to disk, settings or the log, and no field holds one. The
+  password goes to the two PDF libraries for that one read; the PasswordBox is cleared as soon as
+  the dialog closes. So a read stopped and restarted by an undo starts again, and asks again.
+- **Both libraries need it.** `PdfDocument.Open` takes it through `ParsingOptions.Password`, and
+  `Windows.Data.Pdf`'s `LoadFromFileAsync(file, password)` for the OCR step. Each throws its own
+  failure; both become `PdfPasswordException`.
+- **Prompts and reads.** One prompt at a time (`_promptTurn`). A document gives up its read turn
+  while it asks, so others keep reading behind the prompt, and takes one again for the retry. It
+  stays `IsLoading` until answered, which keeps Save off. Prompts come in the order the reads find
+  the password is needed: list order in practice, though the two reads running at once can swap.
+  A stopped document doesn't prompt or act on the answer; that includes one waiting its turn to ask.
+- **Dialogs take turns** (`MainWindow.ShowDialogAsync`), since a prompt can come up while a close
+  dialog is open and the other way round; About alone is closed to make way. The first load starts
+  in the window's constructor, so a dialog also waits for `RootGrid.Loaded`, for the right-click
+  case of a locked PDF as the launch file.
+- **Encryption, measured 2026-11-09** on PDFs written to ISO 32000 by `EncryptedPdfFixture`:
+
+  | Encryption | PdfPig 0.1.16 | `Windows.Data.Pdf` |
+  |---|---|---|
+  | RC4-128 (/V 2 /R 3) | user or owner password | user or owner password; otherwise `0x8007052B` |
+  | AES-128 (/V 4 /R 4) | user or owner password | user or owner password; otherwise `0x8007052B` |
+  | AES-256 (/V 5 /R 6) | user or owner password | `0x80048040` with any password, right ones included |
+
+  Without the password PdfPig throws `PdfDocumentEncryptedException`, as it does for a wrong one.
+  Non-ASCII passwords (Latin-1, RC4 and AES-128) open in both.
+- **So AES-256 is read, unlike in ClickTo: Images,** which has only Windows' reader. It prompts like
+  any other. Its text pages read; its textless pages can't be OCRed and stay empty, and Help says so.
+  If it has no text page at all it is skipped as "uses encryption Windows can't open"
+  (`PdfEncryptionNotSupportedException`). `0x8007052B` at the OCR step after PdfPig accepted the
+  password counts as a wrong password; no fixture could make the two disagree, so that path is
+  untested.
+- **The command line has no password option.** A protected PDF fails with a message.
+
 ### 4.3 Voices — the dual-engine design
 
 **This is the architectural centrepiece and the reason the app is viable.**
@@ -814,6 +859,8 @@ don't sandbox a `runFullTrust` app.
 ## 10. Constraints and cautions
 
 - **Never modify source files.** Documents are opened read-only, always.
+- **Passwords are never persisted.** A PDF's password goes to the two PDF libraries for one read
+  and is dropped: never to disk, settings or the log, and no field holds it (§4.2).
 - **Explorer stability.** Wrap everything in the shell extension; fail to no-menu-entry.
 - **No telemetry, no network calls, no auto-update.** Here it is also the product's main claim,
   and a single network-touching dependency invalidates it.

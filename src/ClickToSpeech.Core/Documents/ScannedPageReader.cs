@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
@@ -41,16 +42,37 @@ internal sealed class ScannedPageReader(WindowsPdfDocument document, OcrEngine e
 
     public static bool IsAvailable => OcrEngine.TryCreateFromUserProfileLanguages() is not null;
 
-    public static ScannedPageReader? TryOpen(string path)
-    {
-        OcrEngine? engine = OcrEngine.TryCreateFromUserProfileLanguages();
-        if (engine is null)
-        {
-            return null;
-        }
+    // What LoadFromFileAsync fails with on a protected PDF, measured on 2026-11-09. Wrong or no password,
+    // on RC4 and AES-128. AES-256 fails with the second whatever the password, right ones included.
+    private const int WrongPasswordResult = unchecked((int)0x8007052B);
+    private const int UnsupportedEncryptionResult = unchecked((int)0x80048040);
 
+    // The PDF is opened before the engine is looked for, so a language with no recognition doesn't
+    // send the user off to install one for a PDF Windows could never have opened.
+    public static ScannedPageReader? TryOpen(string path, string? password)
+    {
+        WindowsPdfDocument document = Load(path, password);
+        OcrEngine? engine = OcrEngine.TryCreateFromUserProfileLanguages();
+        return engine is null ? null : new ScannedPageReader(document, engine);
+    }
+
+    private static WindowsPdfDocument Load(string path, string? password)
+    {
         StorageFile file = Wait(StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)));
-        return new ScannedPageReader(Wait(WindowsPdfDocument.LoadFromFileAsync(file)), engine);
+        try
+        {
+            return Wait(password is null
+                ? WindowsPdfDocument.LoadFromFileAsync(file)
+                : WindowsPdfDocument.LoadFromFileAsync(file, password));
+        }
+        catch (COMException exception) when (exception.HResult == WrongPasswordResult)
+        {
+            throw new PdfPasswordException(Path.GetFileName(path), exception);
+        }
+        catch (COMException exception) when (exception.HResult == UnsupportedEncryptionResult)
+        {
+            throw new PdfEncryptionNotSupportedException(Path.GetFileName(path), exception);
+        }
     }
 
     public PdfPageBlocks ReadPage(int index, double bodySize)

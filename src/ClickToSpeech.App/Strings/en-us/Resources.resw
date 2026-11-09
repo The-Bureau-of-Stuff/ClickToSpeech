@@ -161,7 +161,7 @@
   <!-- Message bar rows: no titles, so each is a whole message on its own -->
   <data name="SkippedOneFormat" xml:space="preserve">
     <value>Skipped {0}</value>
-    <comment>One item skipped. {0} = its file or folder name</comment>
+    <comment>One item skipped. {0} = its file or folder name, or SkippedNoPasswordFormat, SkippedWrongPasswordFormat or SkippedUnsupportedEncryptionFormat</comment>
   </data>
   <data name="SkippedAlreadyAddedOneFormat" xml:space="preserve">
     <value>Skipped {0}: already added</value>
@@ -169,11 +169,23 @@
   </data>
   <data name="SkippedManyFormat" xml:space="preserve">
     <value>{0} files skipped: {1}</value>
-    <comment>Two or more. {0} = count, {1} = comma-separated names, each a name or SkippedAlreadyAddedItemFormat</comment>
+    <comment>Two or more. {0} = count, {1} = comma-separated names, each a name, SkippedAlreadyAddedItemFormat, SkippedNoPasswordFormat, SkippedWrongPasswordFormat or SkippedUnsupportedEncryptionFormat</comment>
   </data>
   <data name="SkippedAlreadyAddedItemFormat" xml:space="preserve">
     <value>already added: {0}</value>
     <comment>One entry in SkippedManyFormat's list, for a file already in the list. {0} = its file name</comment>
+  </data>
+  <data name="SkippedNoPasswordFormat" xml:space="preserve">
+    <value>{0} (no password given)</value>
+    <comment>A protected PDF whose prompt was skipped. {0} = its file name</comment>
+  </data>
+  <data name="SkippedWrongPasswordFormat" xml:space="preserve">
+    <value>{0} (wrong password)</value>
+    <comment>A protected PDF the password given didn't open. {0} = its file name</comment>
+  </data>
+  <data name="SkippedUnsupportedEncryptionFormat" xml:space="preserve">
+    <value>{0} (uses encryption Windows can't open)</value>
+    <comment>A PDF with no text whose encryption stops Windows' text recognition opening it. {0} = its file name</comment>
   </data>
   <data name="SaveDoneFileFormat" xml:space="preserve">
     <value>Saved {0}</value>
@@ -236,6 +248,16 @@
   <data name="StopConvertingDialog.PrimaryButtonText" xml:space="preserve"><value>Stop and close</value></data>
   <data name="StopConvertingDialog.CloseButtonText" xml:space="preserve"><value>Keep converting</value></data>
 
+  <!-- A PDF that needs a password -->
+  <data name="PasswordDialog.Title" xml:space="preserve"><value>Password needed</value></data>
+  <data name="PasswordDialog.PrimaryButtonText" xml:space="preserve"><value>Open</value></data>
+  <data name="PasswordDialog.CloseButtonText" xml:space="preserve"><value>Skip</value></data>
+  <data name="PasswordPromptFormat" xml:space="preserve">
+    <value>{0} is protected by a password. Type it to open the PDF. It isn't saved anywhere.</value>
+    <comment>{0} = PDF file name</comment>
+  </data>
+  <data name="PasswordInput.Header" xml:space="preserve"><value>Password</value></data>
+
   <!-- Launch failures (App.xaml.cs) -->
   <data name="LaunchListUnreadableMessage" xml:space="preserve"><value>The files chosen in File Explorer couldn't be read. Try right-clicking them again.</value></data>
 
@@ -269,6 +291,14 @@ Text recognition needs a Windows language that includes it. If none is installed
 
 Very faint or very small writing may not be recognised. A scanned table is read a column at a time, and some of its cells may be left out, so check the text pane before saving.</value>
   </data>
+  <data name="HelpPasswordPdfsTitle" xml:space="preserve"><value>Password-protected PDFs</value></data>
+  <data name="HelpPasswordPdfsBody" xml:space="preserve">
+    <value>A PDF that needs a password asks for it once, naming the PDF. The password is used only to open it, and is never saved anywhere. A PDF that needs no password to open, only to change it, opens without asking.
+
+Skip, or a wrong password, leaves that PDF out of the list, and the other documents carry on as usual. The message at the bottom of the window lists it as skipped. To try again, add it again.
+
+Windows' text recognition can't open a PDF that uses AES-256 encryption. Its text is read as usual, but its scanned pages aren't. If it has nothing but scanned pages, it is listed as skipped.</value>
+  </data>
   <data name="HelpDocumentListTitle" xml:space="preserve"><value>The document list</value></data>
   <data name="HelpDocumentListBody" xml:space="preserve">
     <value>The DOCUMENTS list on the left holds the documents in this window, in the order they are read and saved. Each row shows the document's format, its number of words and about how long it will take to read.
@@ -277,7 +307,7 @@ To change the order, drag a row, or select it and press Ctrl+Up or Ctrl+Down. So
 
 A document already in the list is skipped if you add it again, and the message at the bottom of the window says so. A file the app doesn't read, such as a picture, is skipped the same way.
 
-A document that couldn't be read stays in the list, marked Can't be read aloud. Select it to see why in the text pane, and see Troubleshooting.</value>
+A document that couldn't be read stays in the list, marked Can't be read aloud. Select it to see why in the text pane, and see Troubleshooting. A protected PDF you don't open is the exception: it is left out of the list. See Password-protected PDFs.</value>
   </data>
   <data name="HelpChoosingVoiceTitle" xml:space="preserve"><value>Choosing a voice</value></data>
   <data name="HelpChoosingVoiceBody" xml:space="preserve">
@@ -355,7 +385,7 @@ A voice couldn't speak: the message names the voice. Try another; if one never w
 
 A voice is missing from the list: open the app again after installing it. Narrator's natural voices can't be used, and only 64-bit voices appear; see Getting more voices.
 
-Skipped files: the app reads .txt, .md, .docx and .pdf documents. Other files, and documents already in the list, are skipped and named in the message at the bottom.
+Skipped files: the app reads .txt, .md, .docx and .pdf documents. Other files, documents already in the list, and protected PDFs you don't open, are skipped and named in the message at the bottom. See Password-protected PDFs.
 
 Anything else: details are saved in a log on this PC. About (the i button), then Open logs folder, shows it.</value>
   </data>
@@ -364,6 +394,8 @@ Anything else: details are saved in a log on this PC. About (the i button), then
     <value>ClickTo: Speech works entirely on this PC. Your documents, their text and the audio never leave it: the app makes no network connections, needs no account and sends no usage data.
 
 Documents are only read. The app never changes, moves or deletes them; removing one only takes it off the list.
+
+A PDF's password is used only to open it, and is never saved: not in the settings, and not in the log.
 
 The log kept for problems stays on this PC and is never sent anywhere.</value>
   </data>

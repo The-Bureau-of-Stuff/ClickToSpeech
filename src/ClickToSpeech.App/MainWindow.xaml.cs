@@ -44,6 +44,13 @@ public sealed partial class MainWindow : Window
 
     // Set once the user has answered a close prompt, so the Close() that follows isn't asked again.
     private bool _closeConfirmed;
+    private bool _closeDialogPending;
+
+    // The one ContentDialog at a time (ShowDialogAsync), which also waits for the window to have loaded
+    // and shows nothing once it has closed.
+    private readonly SemaphoreSlim _dialogTurn = new(1);
+    private readonly TaskCompletionSource _rootLoaded = new();
+    private bool _windowClosed;
 
     // Following playback in the text pane waits this long after the user last scrolled it, so it doesn't
     // pull the text from under someone reading ahead or back.
@@ -70,8 +77,9 @@ public sealed partial class MainWindow : Window
     public MainWindow(LaunchSelection selection)
     {
         InitializeComponent();
-        ViewModel = new MainViewModel(DispatcherQueue, _engines);
+        ViewModel = new MainViewModel(DispatcherQueue, _engines, AskPasswordAsync);
         RootGrid.DataContext = ViewModel;
+        RootGrid.Loaded += (_, _) => _rootLoaded.TrySetResult();
 
         // An accelerator, not a case in RootGrid_KeyDown, so F1 never reaches the Space and Enter rules.
         HelpKey.Attach(RootGrid, ShowHelp);
@@ -169,8 +177,13 @@ public sealed partial class MainWindow : Window
 
         Closed += (_, _) =>
         {
+            _windowClosed = true;
             AppSettings.Save(CurrentSettings());
             ViewModel.ShutDown();
+
+            // A prompt open as the window goes, with nothing unsaved to ask about. ShutDown has already
+            // stopped its read, so the answer this gives it is ignored.
+            PasswordDialog.Hide();
             _engines.Dispose();
         };
 
@@ -227,11 +240,7 @@ public sealed partial class MainWindow : Window
             appTitle);
     }
 
-    private async void AboutButton_Click(object sender, RoutedEventArgs e)
-    {
-        AboutDialog.XamlRoot = RootGrid.XamlRoot;
-        await AboutDialog.ShowAsync();
-    }
+    private async void AboutButton_Click(object sender, RoutedEventArgs e) => await ShowDialogAsync(AboutDialog);
 
     private void HelpButton_Click(object sender, RoutedEventArgs e) => ShowHelp();
 
@@ -442,46 +451,97 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (ViewModel.IsSaving)
-        {
-            args.Cancel = true;
-            if (await ShowDialogAsync(StopConvertingDialog) == ContentDialogResult.Primary)
-            {
-                // Waits for the save to delete its temp files before the window, and the engines
-                // it is speaking through, go.
-                _saveCancellation?.Cancel();
-                await _saveTask!;
-                CloseWithoutAsking();
-            }
-
-            return;
-        }
-
-        if (!ViewModel.HasUnsavedChanges)
+        if (!ViewModel.IsSaving && !ViewModel.HasUnsavedChanges)
         {
             return;
         }
 
         args.Cancel = true;
-        bool shouldClose = await ShowDialogAsync(CloseConfirmDialog) switch
-        {
-            ContentDialogResult.Primary => await SaveAsync(),
-            ContentDialogResult.Secondary => true,
-            _ => false,
-        };
 
-        if (shouldClose)
+        // A close dialog can now wait behind a password prompt, and pressing X again while it does
+        // must not line up a second one.
+        if (_closeDialogPending)
         {
-            CloseWithoutAsking();
+            return;
+        }
+
+        _closeDialogPending = true;
+        try
+        {
+            if (ViewModel.IsSaving)
+            {
+                if (await ShowDialogAsync(StopConvertingDialog) == ContentDialogResult.Primary)
+                {
+                    // Waits for the save to delete its temp files before the window, and the engines
+                    // it is speaking through, go.
+                    _saveCancellation?.Cancel();
+                    await _saveTask!;
+                    CloseWithoutAsking();
+                }
+
+                return;
+            }
+
+            bool shouldClose = await ShowDialogAsync(CloseConfirmDialog) switch
+            {
+                ContentDialogResult.Primary => await SaveAsync(),
+                ContentDialogResult.Secondary => true,
+                _ => false,
+            };
+
+            if (shouldClose)
+            {
+                CloseWithoutAsking();
+            }
+        }
+        finally
+        {
+            _closeDialogPending = false;
         }
     }
 
-    // Only one ContentDialog can be open per window; ShowAsync throws if About is still up.
+    // Only one ContentDialog can be open per window, and ShowAsync throws if another still is
+    // (lessons.md). A password prompt can come up mid-load while a close dialog is open, and those can
+    // be raised during a prompt, so each waits its turn here rather than hiding a dialog the user is
+    // answering. About is the exception: it only shows information, so it is closed to make way, which
+    // also hands over its turn. A dialog whose turn comes after the window has closed never opens.
     private async Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
     {
-        AboutDialog.Hide();
-        dialog.XamlRoot = RootGrid.XamlRoot;
-        return await dialog.ShowAsync();
+        if (dialog != AboutDialog)
+        {
+            AboutDialog.Hide();
+        }
+
+        await _dialogTurn.WaitAsync();
+        try
+        {
+            // The first load starts in the constructor, so a PDF opened from Explorer can get here
+            // before the window has a XamlRoot to show on.
+            await _rootLoaded.Task;
+            if (_windowClosed)
+            {
+                return ContentDialogResult.None;
+            }
+
+            dialog.XamlRoot = RootGrid.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogTurn.Release();
+        }
+    }
+
+    // The view model's prompt: null when the user skips. It asks for one PDF at a time, since this
+    // writes to the one dialog. Nothing here keeps the password once it is returned.
+    private async Task<string?> AskPasswordAsync(string fileName)
+    {
+        PasswordPromptText.Text = string.Format(ResourceLoader.GetString("PasswordPromptFormat"), fileName);
+        PasswordInput.Password = "";
+        ContentDialogResult result = await ShowDialogAsync(PasswordDialog);
+        string password = PasswordInput.Password;
+        PasswordInput.Password = "";
+        return result == ContentDialogResult.Primary ? password : null;
     }
 
     private void CloseWithoutAsking()
@@ -850,11 +910,22 @@ public sealed partial class MainWindow : Window
     // for Play and Pause, each where no focused element uses the key itself (WindowKeys).
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // A password holds spaces, and its box has its own Ctrl+Z.
+        if (e.OriginalSource is TextBox or PasswordBox)
+        {
+            return;
+        }
+
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(CoreVirtualKeyStates.Down);
         if (e.Key == VirtualKey.Z && ctrl)
         {
-            ViewModel.Undo();
+            // Not from a dialog's buttons: an undo under an open prompt could take its PDF away.
+            if (_dialogTurn.CurrentCount > 0)
+            {
+                ViewModel.Undo();
+            }
+
             e.Handled = true;
         }
         else if (e.Key == VirtualKey.Enter && WindowKeys.EnterSaves(KeySourceOf(e.OriginalSource), IsPopupOpen()))

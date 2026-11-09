@@ -898,5 +898,13 @@
             x:Name="StopConvertingDialog"
             x:Uid="StopConvertingDialog"
             DefaultButton="Close"/>
+
+        <!-- A PDF that needs a password. Enter opens it. -->
+        <ContentDialog x:Name="PasswordDialog" x:Uid="PasswordDialog" DefaultButton="Primary">
+            <StackPanel Spacing="12" MaxWidth="400">
+                <TextBlock x:Name="PasswordPromptText" TextWrapping="Wrap"/>
+                <PasswordBox x:Name="PasswordInput" x:Uid="PasswordInput"/>
+            </StackPanel>
+        </ContentDialog>
     </Grid>
 </Window>

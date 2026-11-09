@@ -36,6 +36,7 @@ public sealed class MainViewModelPlaybackTests : IDisposable
     private readonly FakeProvider provider = new();
     private readonly FakePlayer player = new();
     private readonly string folder = Directory.CreateTempSubdirectory("ClickToSpeechPlaybackTests").FullName;
+    private Func<string, Task<string?>>? askPassword;
 
     // A save's progress line needs the app's strings, which ResourceLoader can't load under the test host.
     public MainViewModelPlaybackTests() => AppStrings.UseForTests(AppResw.Load());
@@ -460,6 +461,40 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.True(heard.Count > 4, "The scan's text wasn't played between them.");
     });
 
+    // [ready, locked, ready]: playback waits on the PDF while its prompt is open. Skipping it must carry
+    // on into the third document: going through StopPlaybackOfAny would end the whole run, and not
+    // queuing again would leave it waiting for ever.
+    [Fact]
+    public void Play_WaitingOnAProtectedPdf_CarriesOnWhenItsSkipped() => SingleThreadContext.Run(async () =>
+    {
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        askPassword = _ => answer.Task;
+        string locked = Path.Combine(folder, "locked.pdf");
+        EncryptedPdfFixture.Write(
+            locked, PdfEncryption.Rc4, "secret", "owner", new EncryptedPdfPage(["Never heard, as it is never opened."]));
+        MainViewModel viewModel = CreateViewModel(AlphaDocument);
+        Task adding = viewModel.AddFilesAsync([locked], []);
+        await WaitUntilAsync(() => viewModel.Documents.Count == 2);
+        var bravo = new DocumentItem("bravo.txt");
+        bravo.ApplyText(BravoDocument);
+        viewModel.Documents.Add(bravo);
+        _ = viewModel.PlayOrPauseAsync();
+        await WaitUntilAsync(() => player.Streams.Count == 1);
+        Task<List<short>> reading = ReadToEndAsync(player.Streams[0], Timeout * 3);
+        await Task.Delay(500);
+        Assert.False(reading.IsCompleted, "Playback ended with a prompt still open.");
+
+        answer.SetResult(null);
+        List<short> samples = await reading;
+        await adding;
+
+        Assert.True(viewModel.IsPlaying);
+        Assert.Equal(0, player.StopCount);
+        Assert.Equal(
+            ["Alpha one.", "Alpha two.", "Bravo one.", "Bravo two."],
+            CallsIn(samples).Select(call => call.Paragraph).Distinct());
+    });
+
     // Any error other than a skipped file holds the rating prompt back (Gavin 2026-10-31).
     [Fact]
     public void Play_WithAVoiceThatFails_HoldsBackTheRatingPrompt() => SingleThreadContext.Run(async () =>
@@ -848,7 +883,7 @@ public sealed class MainViewModelPlaybackTests : IDisposable
     // A null document is a row that couldn't be read. The first is selected.
     private MainViewModel CreateViewModel(params IReadOnlyList<DocumentBlock>?[] documents)
     {
-        var viewModel = new MainViewModel(null!, null!, _ => provider, () => player)
+        var viewModel = new MainViewModel(null!, null!, _ => provider, () => player, askPassword)
         {
             Voices = [new VoiceOption(Zira), new VoiceOption(Mark), new VoiceOption(David)],
         };

@@ -7,6 +7,13 @@ public enum SkipReason
 
     // Already in the list, or repeated within the same add.
     AlreadyAdded,
+
+    // A protected PDF left out of the list: no password came, or the one given didn't open it.
+    NoPasswordGiven,
+    WrongPassword,
+
+    // A PDF with no text that Windows can't open to recognise, whatever the password.
+    UnsupportedEncryption,
 }
 
 public readonly record struct SkippedItem(string Name, SkipReason Reason);
@@ -24,16 +31,26 @@ public static class SkippedMessage
             return null;
         }
 
-        if (items is [SkippedItem only])
+        if (items is [{ Reason: SkipReason.AlreadyAdded } alreadyAdded])
         {
-            string key = only.Reason == SkipReason.AlreadyAdded ? "SkippedAlreadyAddedOneFormat" : "SkippedOneFormat";
-            return string.Format(getString(key), only.Name);
+            return string.Format(getString("SkippedAlreadyAddedOneFormat"), alreadyAdded.Name);
         }
 
-        string alreadyAdded = getString("SkippedAlreadyAddedItemFormat");
-        string names = string.Join(
-            ", ",
-            items.Select(item => item.Reason == SkipReason.AlreadyAdded ? string.Format(alreadyAdded, item.Name) : item.Name));
+        if (items is [SkippedItem only])
+        {
+            return string.Format(getString("SkippedOneFormat"), Entry(only, getString));
+        }
+
+        string names = string.Join(", ", items.Select(item => Entry(item, getString)));
         return string.Format(getString("SkippedManyFormat"), items.Count, names);
     }
+
+    private static string Entry(SkippedItem item, Func<string, string> getString) => item.Reason switch
+    {
+        SkipReason.AlreadyAdded => string.Format(getString("SkippedAlreadyAddedItemFormat"), item.Name),
+        SkipReason.NoPasswordGiven => string.Format(getString("SkippedNoPasswordFormat"), item.Name),
+        SkipReason.WrongPassword => string.Format(getString("SkippedWrongPasswordFormat"), item.Name),
+        SkipReason.UnsupportedEncryption => string.Format(getString("SkippedUnsupportedEncryptionFormat"), item.Name),
+        _ => item.Name,
+    };
 }

@@ -77,8 +77,21 @@ public partial class MainViewModel : ObservableObject
 
     private readonly Func<Voice, IVoiceProvider> _providerFor;
 
-    public MainViewModel(DispatcherQueue dispatcherQueue, SpeechEngines engines)
-        : this(dispatcherQueue, engines, voice => engines.ProviderFor(voice), () => new MediaPlaybackPlayer(dispatcherQueue))
+    // Asks for a PDF's password: the file name in, null when declined. With none, a protected PDF is
+    // skipped as no password given.
+    private readonly Func<string, Task<string?>>? _askPassword;
+
+    // One prompt at a time, each naming its own PDF. Held from before the prompt until it is answered.
+    private readonly SemaphoreSlim _promptTurn = new(1);
+
+    public MainViewModel(
+        DispatcherQueue dispatcherQueue, SpeechEngines engines, Func<string, Task<string?>>? askPassword = null)
+        : this(
+            dispatcherQueue,
+            engines,
+            voice => engines.ProviderFor(voice),
+            () => new MediaPlaybackPlayer(dispatcherQueue),
+            askPassword)
     {
     }
 
@@ -87,12 +100,14 @@ public partial class MainViewModel : ObservableObject
         DispatcherQueue dispatcherQueue,
         SpeechEngines engines,
         Func<Voice, IVoiceProvider> providerFor,
-        Func<IPlaybackPlayer> createPlayer)
+        Func<IPlaybackPlayer> createPlayer,
+        Func<string, Task<string?>>? askPassword = null)
     {
         _dispatcherQueue = dispatcherQueue;
         _engines = engines;
         _providerFor = providerFor;
         _createPlayer = createPlayer;
+        _askPassword = askPassword;
         Documents.CollectionChanged += OnDocumentsCollectionChanged;
     }
 
@@ -206,9 +221,10 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private IReadOnlyList<SkippedItem> _skippedItems = [];
 
-    // Set once this session a document of a supported type couldn't be read, or a voice failed while
-    // playing, and kept even after the document is removed. A skipped unsupported file doesn't count
-    // (Gavin 2026-10-31: rejecting it is not an error), nor does one skipped as already added.
+    // Set once this session a document of a supported type couldn't be read, a protected PDF was left
+    // out, or a voice failed while playing, and kept even after the document is removed. A skipped
+    // unsupported file doesn't count (Gavin 2026-10-31: rejecting it is not an error), nor does one
+    // skipped as already added.
     private bool _hadProblems;
 
     // The documents' folder, which leads the window title.
@@ -401,17 +417,10 @@ public partial class MainViewModel : ObservableObject
         using var cancellation = new CancellationTokenSource();
         _reads[item] = cancellation;
         bool stopped = false;
+        SkipReason? leftOut = null;
         try
         {
-            await _readSemaphore.WaitAsync(cancellation.Token);
-            try
-            {
-                await ReadIntoAsync(item, cancellation.Token);
-            }
-            finally
-            {
-                _readSemaphore.Release();
-            }
+            leftOut = await ReadOrAskPasswordAsync(item, cancellation.Token);
         }
         catch (Exception) when (cancellation.IsCancellationRequested)
         {
@@ -444,6 +453,11 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (leftOut is SkipReason reason)
+        {
+            LeaveOut(item, reason);
+        }
+
         _hadProblems |= item.HasError;
         QueueReadyDocuments();
         OnPropertyChanged(nameof(CanPlay));
@@ -451,8 +465,87 @@ public partial class MainViewModel : ObservableObject
         await RefreshEstimatesAsync();
     }
 
-    // Fills the row with the document's text, or the reason it has none. Only a stop is thrown.
-    private async Task ReadIntoAsync(DocumentItem item, CancellationToken cancellationToken)
+    // Null once the row holds the text or the reason it has none; otherwise why the document is left
+    // out. A protected PDF gives up its place to read while the user answers, so the other documents
+    // keep reading behind the prompt. The password goes no further than the second read.
+    private async Task<SkipReason?> ReadOrAskPasswordAsync(DocumentItem item, CancellationToken cancellationToken)
+    {
+        SkipReason? refused = await ReadInTurnAsync(item, password: null, cancellationToken);
+        if (refused != SkipReason.NoPasswordGiven)
+        {
+            return refused;
+        }
+
+        return await AskPasswordInTurnAsync(item.FileName, cancellationToken) is string password
+            ? await ReadInTurnAsync(item, password, cancellationToken)
+            : SkipReason.NoPasswordGiven;
+    }
+
+    private async Task<SkipReason?> ReadInTurnAsync(
+        DocumentItem item, string? password, CancellationToken cancellationToken)
+    {
+        await _readSemaphore.WaitAsync(cancellationToken);
+        try
+        {
+            return await ReadIntoAsync(item, password, cancellationToken);
+        }
+        finally
+        {
+            _readSemaphore.Release();
+        }
+    }
+
+    // A document stopped while waiting here, or during the prompt, throws rather than prompting or
+    // acting on the answer. Checked again once the turn comes: a Release that follows a cancel closely
+    // can still hand the turn to the waiter just cancelled.
+    private async Task<string?> AskPasswordInTurnAsync(string fileName, CancellationToken cancellationToken)
+    {
+        if (_askPassword is null)
+        {
+            return null;
+        }
+
+        await _promptTurn.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string? password = await _askPassword(fileName);
+            cancellationToken.ThrowIfCancellationRequested();
+            return password;
+        }
+        finally
+        {
+            _promptTurn.Release();
+        }
+    }
+
+    // Not an error row: as in ClickTo: Images, a PDF that didn't open is never in the list, and the
+    // message bar names it. No undo step of its own, and those already recorded cope with it being
+    // gone. Skips arrive after the add has set SkippedItems, so this one joins them.
+    private void LeaveOut(DocumentItem item, SkipReason reason)
+    {
+        item.WasLeftOut = true;
+        _suppressCollectionTracking = true;
+        Documents.Remove(item);
+        _suppressCollectionTracking = false;
+        _hadProblems = true;
+
+        // The title's folder came from the first document listed, which may have been this one.
+        if (!Documents.Any(document => Path.GetDirectoryName(document.SourcePath) == FolderPath))
+        {
+            FolderPath = Path.GetDirectoryName(Documents.FirstOrDefault()?.SourcePath);
+        }
+
+        ShowADocumentIfNoneShown();
+        RefreshListState();
+        SkippedItems = [.. SkippedItems, new SkippedItem(item.FileName, reason)];
+    }
+
+    // Fills the row with the document's text, or the reason it has none, and returns null; or, for a
+    // PDF that won't open, leaves the row alone and returns why: NoPasswordGiven when it was tried
+    // with no password. Only a stop is thrown.
+    private async Task<SkipReason?> ReadIntoAsync(
+        DocumentItem item, string? password, CancellationToken cancellationToken)
     {
         item.Recognition = null;
         var recognition = new Progress<RecognitionProgress>(progress => item.Recognition = progress);
@@ -465,7 +558,7 @@ public partial class MainViewModel : ObservableObject
             // logged as a bug.
             IReadOnlyList<DocumentBlock>? blocks = await Task.Run(
                 () => File.Exists(item.SourcePath)
-                    ? DocumentReader.ReadBlocks(item.SourcePath, recognition, cancellationToken)
+                    ? DocumentReader.ReadBlocks(item.SourcePath, recognition, cancellationToken, password)
                     : null);
             if (blocks is null)
             {
@@ -479,6 +572,14 @@ public partial class MainViewModel : ObservableObject
             {
                 item.ApplyText(blocks);
             }
+        }
+        catch (PdfPasswordException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return password is null ? SkipReason.NoPasswordGiven : SkipReason.WrongPassword;
+        }
+        catch (PdfEncryptionNotSupportedException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return SkipReason.UnsupportedEncryption;
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -497,6 +598,8 @@ public partial class MainViewModel : ObservableObject
 
             item.ApplyError(missing ? "DocumentMissingMessage" : ReadErrorMessageKey(ex));
         }
+
+        return null;
     }
 
     // The text pane's bindings keep their last values when SelectedDocument is null, so removing the
@@ -580,7 +683,7 @@ public partial class MainViewModel : ObservableObject
         StopPlayback();
         List<DocumentItem> previous = Documents.ToList();
         ReplaceAll(newOrder);
-        _undoStack.Push(() => ReplaceAll(previous));
+        _undoStack.Push(() => ReplaceAll(previous.Where(item => !item.WasLeftOut).ToList()));
     }
 
     private void ReplaceAll(List<DocumentItem> order)
@@ -676,13 +779,12 @@ public partial class MainViewModel : ObservableObject
         }
 
         StopPlayback();
-        var moves = new List<(int From, int To)>();
+        var moves = new List<(DocumentItem Item, int From)>();
         _suppressCollectionTracking = true;
         foreach (int index in indices)
         {
-            int target = index + delta;
-            Documents.Move(index, target);
-            moves.Add((index, target));
+            moves.Add((Documents[index], index));
+            Documents.Move(index, index + delta);
         }
         _suppressCollectionTracking = false;
         RefreshListState();
@@ -692,11 +794,22 @@ public partial class MainViewModel : ObservableObject
             _suppressCollectionTracking = true;
             for (int i = moves.Count - 1; i >= 0; i--)
             {
-                Documents.Move(moves[i].To, moves[i].From);
+                MoveBack(moves[i].Item, moves[i].From);
             }
             _suppressCollectionTracking = false;
             RefreshListState();
         });
+    }
+
+    // By the document, not its index when moved: a protected PDF left out since then has shortened the
+    // list, and may be the document moved.
+    private void MoveBack(DocumentItem item, int index)
+    {
+        int current = Documents.IndexOf(item);
+        if (current >= 0)
+        {
+            Documents.Move(current, Math.Min(index, Documents.Count - 1));
+        }
     }
 
     // Reordering, removing and Undo stop playback (Gavin 2026-10-29): it plays the documents in the
@@ -726,7 +839,7 @@ public partial class MainViewModel : ObservableObject
         if (e.Action == NotifyCollectionChangedAction.Move)
         {
             StopPlayback();
-            PushUndoForDrag(e.OldStartingIndex, e.NewStartingIndex);
+            PushUndoForDrag(Documents[e.NewStartingIndex], e.OldStartingIndex);
         }
         else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is [DocumentItem removed])
         {
@@ -736,18 +849,18 @@ public partial class MainViewModel : ObservableObject
             && _dragRemoval is (DocumentItem pending, int fromIndex) && pending == added)
         {
             StopPlayback();
-            PushUndoForDrag(fromIndex, e.NewStartingIndex);
+            PushUndoForDrag(added, fromIndex);
             _dragRemoval = null;
         }
 
         RefreshListState();
     }
 
-    private void PushUndoForDrag(int oldIndex, int newIndex) =>
+    private void PushUndoForDrag(DocumentItem item, int oldIndex) =>
         _undoStack.Push(() =>
         {
             _suppressCollectionTracking = true;
-            Documents.Move(newIndex, oldIndex);
+            MoveBack(item, oldIndex);
             _suppressCollectionTracking = false;
             RefreshListState();
         });
