@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     private readonly SemaphoreSlim _dialogTurn = new(1);
     private readonly TaskCompletionSource _rootLoaded = new();
     private bool _windowClosed;
+    private bool _nothingFocusedWhenDeactivated;
 
     // Following playback in the text pane waits this long after the user last scrolled it, so it doesn't
     // pull the text from under someone reading ahead or back.
@@ -80,6 +81,9 @@ public sealed partial class MainWindow : Window
         ViewModel = new MainViewModel(DispatcherQueue, _engines, AskPasswordAsync);
         RootGrid.DataContext = ViewModel;
         RootGrid.Loaded += (_, _) => _rootLoaded.TrySetResult();
+        Activated += MainWindow_Activated;
+
+        Messages.LostFocus += Messages_LostFocus;
 
         // An accelerator, not a case in RootGrid_KeyDown, so F1 never reaches the Space and Enter rules.
         HelpKey.Attach(RootGrid, ShowHelp);
@@ -113,6 +117,14 @@ public sealed partial class MainWindow : Window
             if (args.PropertyName == nameof(MainViewModel.SkippedItems))
             {
                 ShowSkipped(ViewModel.SkippedItems);
+            }
+
+            // The list goes when it empties, and focus in it would fall to Undo, where Enter would bring
+            // the document back. Undo pressed to empty the list keeps its focus.
+            if (args.PropertyName == nameof(MainViewModel.ShowEmptyState) && ViewModel.ShowEmptyState
+                && IsInside(FocusedElement() as DependencyObject, DocumentsListView))
+            {
+                FocusRootGrid();
             }
 
             // A window opened empty takes its title from the first documents added to it.
@@ -322,6 +334,10 @@ public sealed partial class MainWindow : Window
         Messages.Close(ErrorMessageKey);
         using var cancellation = new CancellationTokenSource();
         _saveCancellation = cancellation;
+
+        // A save disables most of the window, Save itself included, and the Cancel pressed during it
+        // goes away with its row. Focus moves on to whatever is left and stays there, so it is put back.
+        object? focused = FocusedElement();
         SaveResult result;
         try
         {
@@ -332,6 +348,15 @@ public sealed partial class MainWindow : Window
         finally
         {
             _saveCancellation = null;
+        }
+
+        if (focused is UIElement element && element != RootGrid)
+        {
+            element.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            FocusRootGrid();
         }
 
         if (result.Failure is not null && !result.WasCancelled)
@@ -524,12 +549,90 @@ public sealed partial class MainWindow : Window
             }
 
             dialog.XamlRoot = RootGrid.XamlRoot;
-            return await dialog.ShowAsync();
+            bool nothingFocused = IsNothingFocused();
+            ContentDialogResult result = await dialog.ShowAsync();
+
+            // A real control gets focus back from the dialog by itself.
+            if (nothingFocused)
+            {
+                FocusRootGrid();
+            }
+
+            return result;
         }
         finally
         {
             _dialogTurn.Release();
         }
+    }
+
+    private static bool IsInside(DependencyObject? element, DependencyObject container)
+    {
+        for (; element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element == container)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // XamlRoot is null until the window has loaded.
+    private object? FocusedElement() =>
+        RootGrid.XamlRoot is XamlRoot root ? FocusManager.GetFocusedElement(root) : null;
+
+    // RootGrid counts as nothing: it only stands in for it (FocusRootGrid).
+    private bool IsNothingFocused() => FocusedElement() is null || FocusedElement() == RootGrid;
+
+    // A message's Close button goes with its row, and focus would fall to Undo, where Enter would undo
+    // rather than save. Moving on with Tab leaves the button in place, so it isn't caught here.
+    private void Messages_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!IsInside(e.OriginalSource as DependencyObject, Messages))
+        {
+            FocusRootGrid();
+        }
+    }
+
+    // Activated again with nothing focused, WinUI moves focus to the first tab stop, Undo, just after this
+    // event: back from a file picker or the Help window, or after switching away and back. So the grid
+    // takes it first. Checked again on the way back because a password prompt may have opened meanwhile,
+    // and its box must keep focus. A control that had focus gets it back from WinUI.
+    private void MainWindow_Activated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            _nothingFocusedWhenDeactivated = IsNothingFocused();
+        }
+        else if (_nothingFocusedWhenDeactivated && IsNothingFocused())
+        {
+            FocusRootGrid();
+        }
+    }
+
+    // Until the user touches the window nothing has focus, and Space and Enter come from RootGrid, so
+    // they play and save (WindowKeys). A ContentDialog opened then has nothing to give focus back to and
+    // closes onto the first tab stop, Undo, which keeps both keys. XAML can't go back to nothing focused,
+    // so the grid takes focus itself: the keys come from the same source and it draws no rectangle. A
+    // tab stop only for this call, or Tab would pass through an invisible stop and a click on empty
+    // space would take focus from the control in use.
+    private void FocusRootGrid()
+    {
+        if (_windowClosed)
+        {
+            return;
+        }
+
+        RootGrid.IsTabStop = true;
+        RootGrid.Focus(FocusState.Programmatic);
+        RootGrid.IsTabStop = false;
     }
 
     // The view model's prompt: null when the user skips. It asks for one PDF at a time, since this
@@ -568,6 +671,13 @@ public sealed partial class MainWindow : Window
         if (files.Count == 0)
         {
             return;
+        }
+
+        // The empty state's button goes as the list fills, and focus would fall to Undo, where Enter would
+        // take back the add. Moved first, so a password prompt the add raises hands it back here too.
+        if (sender == ChooseDocumentsButton)
+        {
+            FocusRootGrid();
         }
 
         await ViewModel.AddFilesAsync(files.Select(file => file.Path).ToList(), []);

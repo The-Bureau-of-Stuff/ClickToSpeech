@@ -233,6 +233,7 @@
                 <FontIcon Glyph="&#xE767;" FontSize="48" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                 <TextBlock x:Uid="EmptyStateText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
                 <Button
+                    x:Name="ChooseDocumentsButton"
                     x:Uid="ChooseDocumentsButton"
                     Click="AddDocumentsButton_Click"
                     Style="{StaticResource AccentButtonStyle}"
