@@ -916,17 +916,20 @@ public sealed partial class MainWindow : Window
         ViewModel.Heard is HeardText heard && heard.Document == ViewModel.SelectedDocument ? heard : null;
 
     // A new TextHighlighter each time: one already in TextHighlighters isn't redrawn when its Ranges
-    // change.
+    // change. The word takes AccentButtonStyle's own keys, so it is Save's blue and text in every
+    // theme, high contrast included.
     private static void Light(Border block, HeardText heard)
     {
         block.Background = (Brush)Application.Current.Resources["HeardParagraphBrush"];
+        block.BorderBrush = (Brush)Application.Current.Resources["HeardParagraphBorderBrush"];
         var text = (TextBlock)block.Child;
         text.TextHighlighters.Clear();
         if (heard.WordLength > 0)
         {
             text.TextHighlighters.Add(new TextHighlighter
             {
-                Background = (Brush)Application.Current.Resources["HeardWordBrush"],
+                Background = (Brush)Application.Current.Resources["AccentButtonBackground"],
+                Foreground = (Brush)Application.Current.Resources["AccentButtonForeground"],
                 Ranges = { new TextRange { StartIndex = heard.WordStart, Length = heard.WordLength } },
             });
         }
@@ -935,6 +938,7 @@ public sealed partial class MainWindow : Window
     private static void Unlight(Border block)
     {
         block.Background = UnlitBrush;
+        block.BorderBrush = UnlitBrush;
         ((TextBlock)block.Child).TextHighlighters.Clear();
     }
 
