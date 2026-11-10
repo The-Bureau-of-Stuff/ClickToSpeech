@@ -20,16 +20,13 @@
                 <!-- Each block is a Border holding its TextBlock: the Border takes the heard
                      paragraph's highlight and keyboard focus, so a paragraph can be chosen to play
                      from (MainWindow.ShowHeard and BlocksRepeater_KeyDown). Transparent, not unset,
-                     so a click on its padding still lands on it. The border is always 1 wide, with
-                     1 off the padding, so lighting it with a border doesn't move the text. -->
+                     so a click on its padding still lands on it. -->
                 <converters:BlockTemplateSelector.HeadingTemplate>
                     <DataTemplate x:DataType="documents:DocumentBlock">
                         <Border
                             Background="Transparent"
-                            BorderBrush="Transparent"
-                            BorderThickness="1"
                             CornerRadius="4"
-                            Padding="7,3"
+                            Padding="8,4"
                             Margin="0,8,0,0"
                             IsTabStop="True"
                             UseSystemFocusVisuals="True">
@@ -45,10 +42,8 @@
                     <DataTemplate x:DataType="documents:DocumentBlock">
                         <Border
                             Background="Transparent"
-                            BorderBrush="Transparent"
-                            BorderThickness="1"
                             CornerRadius="4"
-                            Padding="7,3"
+                            Padding="8,4"
                             Margin="0,0,0,4"
                             IsTabStop="True"
                             UseSystemFocusVisuals="True">

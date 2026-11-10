@@ -13,25 +13,10 @@
                 <ResourceDictionary Source="ms-appx:///Bureau.Common/Themes/Styles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Read aloud in the text pane: the paragraph heard looks like the toolbar buttons
-                 (Gavin 2026-11-10); its word looks like Save, from the accent button's own keys
-                 (MainWindow.Light). In Light the button's white would vanish on the white panel, so
-                 the paragraph takes the button's border too. Dark keeps the faint accent tint: the
-                 dark toolbar button is the panel's own grey, so it wouldn't read as a highlight. -->
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Light">
-                    <StaticResource x:Key="HeardParagraphBrush" ResourceKey="AppToolbarButtonBackgroundBrush"/>
-                    <StaticResource x:Key="HeardParagraphBorderBrush" ResourceKey="AppToolbarButtonBorderBrush"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="HeardParagraphBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12"/>
-                    <SolidColorBrush x:Key="HeardParagraphBorderBrush" Color="Transparent"/>
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="HighContrast">
-                    <StaticResource x:Key="HeardParagraphBrush" ResourceKey="ButtonBackground"/>
-                    <StaticResource x:Key="HeardParagraphBorderBrush" ResourceKey="ButtonBorderBrush"/>
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
+            <!-- Read aloud in the text pane: the paragraph heard is a faint tint of the accent, so
+                 it doesn't read as a text selection's solid accent. Its word looks like Save, from
+                 the accent button's own keys (MainWindow.Light; Gavin 2026-11-11). -->
+            <SolidColorBrush x:Key="HeardParagraphBrush" Color="{ThemeResource SystemAccentColor}" Opacity="0.12"/>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

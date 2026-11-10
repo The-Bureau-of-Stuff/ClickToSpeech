@@ -921,7 +921,6 @@ public sealed partial class MainWindow : Window
     private static void Light(Border block, HeardText heard)
     {
         block.Background = (Brush)Application.Current.Resources["HeardParagraphBrush"];
-        block.BorderBrush = (Brush)Application.Current.Resources["HeardParagraphBorderBrush"];
         var text = (TextBlock)block.Child;
         text.TextHighlighters.Clear();
         if (heard.WordLength > 0)
@@ -938,7 +937,6 @@ public sealed partial class MainWindow : Window
     private static void Unlight(Border block)
     {
         block.Background = UnlitBrush;
-        block.BorderBrush = UnlitBrush;
         ((TextBlock)block.Child).TextHighlighters.Clear();
     }
 
