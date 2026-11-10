@@ -584,7 +584,7 @@ public sealed partial class MainWindow : Window
         RootGrid.XamlRoot is XamlRoot root ? FocusManager.GetFocusedElement(root) : null;
 
     // RootGrid counts as nothing: it only stands in for it (FocusRootGrid).
-    private bool IsNothingFocused() => FocusedElement() is null || FocusedElement() == RootGrid;
+    private bool IsNothingFocused() => FocusedElement() is not { } focused || focused == RootGrid;
 
     // A message's Close button goes with its row, and focus would fall to Undo, where Enter would undo
     // rather than save. Moving on with Tab leaves the button in place, so it isn't caught here.
