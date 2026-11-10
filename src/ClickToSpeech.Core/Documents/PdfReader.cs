@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Exceptions;
 
@@ -69,15 +70,20 @@ public static class PdfReader
         }
     }
 
-    // PdfPig reads AES-256, which Windows can't open with any password, so such a PDF's text pages
-    // are still read and its textless ones stay empty. With no text at all it has nothing to offer.
+    // A PDF with text that Windows can't open for recognition keeps its text and leaves its textless
+    // pages empty, as with no recognition language. Windows can refuse what PdfPig reads: AES-256
+    // with any password, or a damaged file PdfPig repairs (a page tree claiming no pages). The PDF
+    // is opened before the engine is looked for, so without this a PC with no recognition language
+    // would lose a PDF it used to read. With no text at all there is nothing to keep, so the
+    // failure stands: a password is asked for, AES-256 is named, and anything else is an error.
     private static ScannedPageReader? OpenForRecognition(string path, string? password, bool hasText)
     {
         try
         {
             return ScannedPageReader.TryOpen(path, password);
         }
-        catch (PdfEncryptionNotSupportedException) when (hasText)
+        catch (Exception exception) when (hasText && exception is PdfEncryptionNotSupportedException
+            or PdfPasswordException or COMException or IOException or UnauthorizedAccessException)
         {
             return null;
         }

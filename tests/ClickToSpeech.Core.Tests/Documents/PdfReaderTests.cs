@@ -1,3 +1,4 @@
+using System.Text;
 using ClickToSpeech.Core.Documents;
 using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.Core;
@@ -192,6 +193,25 @@ public sealed class PdfReaderTests : IDisposable
         WritePdf(1, (_, _, _) => { });
 
         Assert.Empty(PdfReader.ReadBlocks(path));
+    }
+
+    // A page tree claiming no pages: PdfPig reads both, Windows' loader refuses it (0x80048207,
+    // measured on 2026-11-10). The blank page sends it to Windows for recognition.
+    [Fact]
+    public void ReadBlocks_TextPageAndBlankPageWindowsCannotOpen_ReadsTheText()
+    {
+        string[] lines = ["This page has text of its own, and the next page has none."];
+        WritePdf(2, (page, font, index) =>
+        {
+            if (index == 0)
+            {
+                AddLines(page, font, 50, 600, lines);
+            }
+        });
+        string pdf = Encoding.Latin1.GetString(File.ReadAllBytes(path));
+        File.WriteAllBytes(path, Encoding.Latin1.GetBytes(pdf.Replace("/Count 2", "/Count 0")));
+
+        Assert.Equal(string.Join(' ', lines), Assert.Single(PdfReader.ReadBlocks(path)).Text);
     }
 
     private void WritePdf(int pageCount, Action<PdfPageBuilder, PdfDocumentBuilder.AddedFont, int> drawPage)
