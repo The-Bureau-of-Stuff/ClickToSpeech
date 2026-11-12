@@ -577,15 +577,23 @@ cancellable. A long document takes minutes; a bare spinner is not acceptable at 
   pane. The total estimate is the toolbar's status text, beside Save. Rows show name, format,
   word count and estimate; a document that can't be read stays in the list as an error row, its
   reason shown in the preview pane.
-- **The estimate times the voice on the user's own text.** About 500 characters of whole
-  paragraphs from the first document with text are synthesised at the current rate, giving
-  seconds per character and the clip's edge quiet. `DurationEstimate` then adds what
+- **The estimate times the voice on each document's own text** (changed 2026-11-12). Four
+  stretches of whole paragraphs, about 500 characters each, from 20, 40, 60 and 80% of the way
+  through the document (all of it when shorter) are synthesised one segment at a time at the
+  current rate, as the save speaks them, giving seconds per character and the clips' average edge
+  quiet. Until 2026-11-12 one sample of about 500 characters from the opening of the first
+  document timed every document: a book's title page and contents list read far slower than its
+  prose, so Dorian Gray alone was estimated 34% long, and 9% short behind Alice in Wonderland.
+  Measured against full renders with David at 1×, each book now on its own timing: Alice −2.7%,
+  Frankenstein +2.0%, Monte Cristo +0.2% (.txt) and +2.3% (hard-wrapped .docx), Dorian Gray
+  +1.7%, whatever else is in the list. Timing costs 250–430 ms a book (OneCore David, warm),
+  against 44–125 ms for the old single clip, once per voice, rate and document. `DurationEstimate` then adds what
   `SegmentJoiner` writes: each segment's speech, headings at 0.9×, and at each join the target
   pause or the clips' own quiet, whichever is longer. **It is timed at the chosen rate, not
   scaled from 1×**: speech shortens by more than the rate, and scaling overestimated by 6–7% at
   1.5×. Against full renders of the 3 000-word test document it ran long by 1.3–1.7% (Zira, both
-  engines, 1×) and 3.7–3.8% (David, both engines, 0.7× and 1.5×). Timings are cached per voice
-  and rate for the session, and a rate change re-times after the slider rests for 250 ms.
+  engines, 1×) and 3.7–3.8% (David, both engines, 0.7× and 1.5×). Timings are cached per voice,
+  rate and document for the session, and a rate change re-times after the slider rests for 250 ms.
 - **Preview starts on the first sentence** (changed in 0.7.12; Preview is now Read aloud, which
   starts the paragraph it plays first the same way). Until 0.7.11 it synthesised the
   whole first paragraph, then played it from memory; RHVoice Bdl's first preview then took 919 ms
@@ -784,7 +792,7 @@ don't sandbox a `runFullTrust` app.
 - [x] Both voice engines enumerate, merge without duplicates, and are tagged by engine (0.7.11 Core: OneCore 8 voices in 375 ms, SAPI5 3 in 51 ms, merged to 8 with no duplicate, each carrying its engine; every SAPI5 voice here has a OneCore twin, so no "Desktop" row shows, 2026-10-28)
 - [x] A user-installed third-party SAPI5 voice appears in the list without app changes (0.7.11: Gavin installed RHVoice 1.18.1, 64- and 32-bit, with voices Bdl, Slt and Clb, and they showed as "English (United States) · Desktop", Microsoft's voices still once each as "Windows", 2026-10-28. RHVoice registers no per-voice token, only a token enumerator, `Speech\Voices\TokenEnums\RHVoice`, a harder case than a static token. In the app, Bdl previewed, and saved a 3 000-word .docx that decoded whole, 24:08, 2026-10-28)
 - [ ] Read aloud starts within the §5 budget for Zira and RHVoice Bdl, and reflects rate and pitch changes from the next paragraph (to re-walk against the player, which replaced Preview in 0.7.15. Preview passed: 0.7.11 app: sound on the app's own audio session 158-329 ms after Preview, 5 plays, Zira; the .md's first paragraph played 21.8 s at 0.9x and 11.0 s at 1.8x; pitch change heard by Gavin, 2026-10-28. On 0.7.11 RHVoice Bdl's first preview took 919 ms; 0.7.12 plays from the first sentence, and installed it started in 232 ms, then 163-198 ms, Zira 169-207 ms, 1.8x 504 ms, with Stop and restart working, 2026-10-28)
-- [x] Estimated duration is within 10% of the produced audio's actual length (0.7.11 Core, the app's estimate method against Windows' reported length: 3 000-word .docx -0.7% Zira 1x MP3, -0.6% David Desktop 1x MP3, -1.1% Catherine 1.5x M4A, -1.3% Zira Desktop 0.7x WAV; 15 000-word PDF +0.7%; short .md +1.2%; RHVoice -2.8% Bdl 1x, -3.2% Slt 1.5x, 2026-10-28. In the app, Bdl at 0.9x: "about 23 min" against a 24:08 MP3)
+- [x] Estimated duration is within 10% of the produced audio's actual length (0.7.11 Core, the app's estimate method against Windows' reported length: 3 000-word .docx -0.7% Zira 1x MP3, -0.6% David Desktop 1x MP3, -1.1% Catherine 1.5x M4A, -1.3% Zira Desktop 0.7x WAV; 15 000-word PDF +0.7%; short .md +1.2%; RHVoice -2.8% Bdl 1x, -3.2% Slt 1.5x, 2026-10-28. In the app, Bdl at 0.9x: "about 23 min" against a 24:08 MP3. Failed on books, 1.0.0 (Gavin 2026-11-12): Dorian Gray PDF "about 11 h 40 min" alone and "about 7 h 54 min" behind Alice, against an 8:40:53 MP3; fixed by timing each document on stretches from across its text (§4.5). Core, David 1x WAV, Project Gutenberg books: Alice -2.7%, Frankenstein +2.0%, Monte Cristo +0.2% .txt and +2.3% .docx, Dorian Gray +1.7% (8 h 53 min against 8:44:38); in the Debug app Dorian Gray shows "about 8 h 53 min" alone and fourth of four. Not yet re-checked on the PDFs or from the installed package)
 - [x] Extracted text is shown before conversion for every supported format (0.7.11 app: .md checked by Gavin; .txt, .docx and the 41-page PDF each showed their paragraphs and headings in the text pane, the PDF with no header or page number, 2026-10-28)
 - [x] PDF extraction de-hyphenates across line breaks (0.7.11 Core, generated 41-page PDF: all 326 hyphenated line breaks came back as whole words, no "x- y" left, no false compounds, 2026-10-28; real corpus at M2)
 - [x] PDF extraction does not read running headers or page numbers aloud (0.7.11 Core, same PDF: header on all 41 pages and "Page n" footers, 0 left in the text, word count exactly the body's 15 073, 2026-10-28)

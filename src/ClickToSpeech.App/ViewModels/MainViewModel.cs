@@ -32,10 +32,13 @@ public partial class MainViewModel : ObservableObject
     // OCR would otherwise run on for minutes after the user had let the document go.
     private readonly Dictionary<DocumentItem, CancellationTokenSource> _reads = [];
 
-    // One timing per voice and rate, kept for the session: the rate slider returns to values it
-    // has had, and each timing costs a synthesis. Kept as tasks so the documents of one load,
-    // finishing together, share the first measurement rather than each starting one.
-    private readonly Dictionary<(VoiceEngine Engine, string Id, double Rate), Task<VoiceTiming>> _timings = [];
+    // One timing per voice, rate and document, kept for the session: the rate slider returns to values
+    // it has had, and each timing costs a few syntheses. Per document because books read at different
+    // speeds, and one timed on another document's text was off by up to 34% (Gavin 2026-11-12). Keyed
+    // on the document's segments, so a document read again is timed again. Kept as tasks so a refresh
+    // that comes while one is running waits for it rather than starting another.
+    private readonly Dictionary<(VoiceEngine Engine, string Id, double Rate, IReadOnlyList<SpeechSegment> Segments),
+        Task<VoiceTiming>> _timings = [];
 
     // See ClickToSlideshow's MainViewModel: set around every Documents change this class makes and
     // records its own undo for, so only the list's own drag-reorder is recorded by
@@ -66,9 +69,9 @@ public partial class MainViewModel : ObservableObject
     private readonly List<DocumentItem> _playingDocuments = [];
 
     // The paragraph TimeRemaining was last worked out from: it is shown to the minute, so once per
-    // paragraph is enough. The timing it uses is the one the estimates last applied.
+    // paragraph is enough. The timings it uses are the ones the estimates last applied.
     private PlaybackParagraph? _remainingFrom;
-    private VoiceTiming? _appliedTiming;
+    private Dictionary<DocumentItem, VoiceTiming> _appliedTimings = [];
 
     // For the close prompt (spec §0.3): every change to the list bumps _changeVersion, and a save
     // that writes every file records the version it saved. Ported from ClickTo: PDF.
@@ -923,28 +926,17 @@ public partial class MainViewModel : ObservableObject
     private async Task RefreshEstimatesAsync()
     {
         int generation = ++_estimateGeneration;
-        Task<VoiceTiming>? timingTask = MeasureOrReuseTiming(SelectedVoice?.Voice, Math.Round(Rate, 2));
-        if (timingTask is null)
-        {
-            ApplyEstimates(null);
-            return;
-        }
-
-        VoiceTiming? timing = null;
-        if (!timingTask.IsCompleted)
+        List<(DocumentItem Item, Task<VoiceTiming> Timing)> started =
+            StartTimings(SelectedVoice?.Voice, Math.Round(Rate, 2), Documents);
+        if (started.Any(pair => !pair.Timing.IsCompleted))
         {
             IsEstimating = true;
         }
 
+        Dictionary<DocumentItem, VoiceTiming> timings;
         try
         {
-            timing = await timingTask;
-        }
-        catch (Exception ex) when (!_isShutDown)
-        {
-            // A voice that fails to speak shows no estimate rather than a wrong one; playing
-            // reports the failure if the user tries it.
-            AppLog.LogError("RefreshEstimatesAsync", ex);
+            timings = await AwaitTimingsAsync(started);
         }
         catch (Exception) when (_isShutDown)
         {
@@ -954,56 +946,74 @@ public partial class MainViewModel : ObservableObject
         if (generation == _estimateGeneration)
         {
             IsEstimating = false;
-            ApplyEstimates(timing);
+            ApplyEstimates(timings);
         }
     }
 
-    // Starts a timing synthesis unless one for this voice and rate already exists. Null when there
-    // is no voice, or no document text yet to time it on.
-    private Task<VoiceTiming>? MeasureOrReuseTiming(Voice? voice, double rate)
+    // Each document's timing at this voice and rate, a synthesis started for any without one. A
+    // document with no paragraph to time it on is left out, and none is timed without a voice.
+    private List<(DocumentItem Item, Task<VoiceTiming> Timing)> StartTimings(
+        Voice? voice, double rate, IEnumerable<DocumentItem> documents)
     {
+        var started = new List<(DocumentItem Item, Task<VoiceTiming> Timing)>();
         if (voice is null)
         {
-            return null;
+            return started;
         }
 
-        var key = (voice.Engine, voice.Id, rate);
-        if (_timings.TryGetValue(key, out Task<VoiceTiming>? existing) && !existing.IsFaulted)
+        foreach (DocumentItem item in documents)
         {
-            return existing;
+            var key = (voice.Engine, voice.Id, rate, item.Segments);
+            if (!_timings.TryGetValue(key, out Task<VoiceTiming>? timing) || timing.IsFaulted)
+            {
+                IReadOnlyList<SpeechSegment> sample = DurationEstimate.SampleSegments(item.Segments);
+                if (sample.Count == 0)
+                {
+                    continue;
+                }
+
+                timing = VoiceTiming.MeasureAsync(_providerFor(voice), voice, rate, sample);
+                _timings[key] = timing;
+            }
+
+            started.Add((item, timing));
         }
 
-        string? sample = Documents
-            .Select(item => DurationEstimate.SampleText(item.Segments))
-            .FirstOrDefault(text => text is not null);
-        if (sample is null)
-        {
-            return null;
-        }
-
-        Task<VoiceTiming> timing = MeasureAsync(voice, rate, sample);
-        _timings[key] = timing;
-        return timing;
+        return started;
     }
 
-    private async Task<VoiceTiming> MeasureAsync(Voice voice, double rate, string sample)
+    // A voice that fails to speak leaves its documents out: they show no estimate rather than a wrong
+    // one, and playing reports the failure if the user tries it.
+    private async Task<Dictionary<DocumentItem, VoiceTiming>> AwaitTimingsAsync(
+        IEnumerable<(DocumentItem Item, Task<VoiceTiming> Timing)> started)
     {
-        SpokenClip clip = await _providerFor(voice).SynthesizeSsmlAsync(
-            voice, Ssml.ForText(sample, voice.Language), rate, CancellationToken.None);
-        return VoiceTiming.Measure(clip.Audio, sample.Length);
+        var timings = new Dictionary<DocumentItem, VoiceTiming>();
+        foreach ((DocumentItem item, Task<VoiceTiming> timing) in started)
+        {
+            try
+            {
+                timings[item] = await timing;
+            }
+            catch (Exception ex) when (!_isShutDown)
+            {
+                AppLog.LogError("AwaitTimingsAsync", ex);
+            }
+        }
+
+        return timings;
     }
 
-    private void ApplyEstimates(VoiceTiming? timing)
+    private void ApplyEstimates(Dictionary<DocumentItem, VoiceTiming> timings)
     {
         foreach (DocumentItem item in Documents)
         {
-            item.EstimatedDuration = timing is not null && item.Segments.Count > 0
+            item.EstimatedDuration = timings.TryGetValue(item, out VoiceTiming? timing)
                 ? DurationEstimate.Of(item.Segments, timing)
                 : null;
         }
 
         UpdateSummary();
-        _appliedTiming = timing;
+        _appliedTimings = timings;
         RefreshTimeRemaining();
     }
 
@@ -1095,7 +1105,7 @@ public partial class MainViewModel : ObservableObject
         {
             // Shown at once, then again with the total: the first save at a new voice or rate times it now.
             ShowProgress(0, TimeSpan.Zero, null);
-            estimate = await EstimateTotalAsync(files, voice);
+            estimate = await EstimateTotalAsync(voice);
             ShowProgress(0, TimeSpan.Zero, null);
 
             foreach (PlannedFile file in files)
@@ -1159,26 +1169,25 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    // The progress line's total, from the same timing as the toolbar's estimate. Null when the
-    // voice can't be timed; the line then counts segments only.
-    private async Task<TimeSpan?> EstimateTotalAsync(IReadOnlyList<PlannedFile> files, Voice voice)
+    // The progress line's total, from the same timings as the toolbar's estimate, over the documents
+    // the save converts, whether to one file or to one each. Null when one of them can't be timed;
+    // the line then counts segments only.
+    private async Task<TimeSpan?> EstimateTotalAsync(Voice voice)
     {
-        Task<VoiceTiming>? timingTask = MeasureOrReuseTiming(voice, Math.Round(Rate, 2));
-        if (timingTask is null)
+        IReadOnlyList<DocumentItem> documents = DocumentsToConvert();
+        Dictionary<DocumentItem, VoiceTiming> timings;
+        try
+        {
+            timings = await AwaitTimingsAsync(StartTimings(voice, Math.Round(Rate, 2), documents));
+        }
+        catch (Exception) when (_isShutDown)
         {
             return null;
         }
 
-        try
-        {
-            VoiceTiming timing = await timingTask;
-            return files.Aggregate(TimeSpan.Zero, (sum, file) => sum + DurationEstimate.Of(file.Segments, timing));
-        }
-        catch (Exception ex)
-        {
-            AppLog.LogError("EstimateTotalAsync", ex);
-            return null;
-        }
+        return documents.All(timings.ContainsKey)
+            ? documents.Aggregate(TimeSpan.Zero, (sum, item) => sum + DurationEstimate.Of(item.Segments, timings[item]))
+            : null;
     }
 
     // The selected document, or the first one with text. Playback carries on down the list from it.
@@ -1465,8 +1474,8 @@ public partial class MainViewModel : ObservableObject
     }
 
     // DurationEstimate over the blocks not yet heard, the paragraph heard included and the documents
-    // queued after it, at the timing the estimates last applied: after a voice or speed change, the new
-    // one's (Gavin 2026-10-29).
+    // queued after it, each at its own timing as the estimates last applied: after a voice or speed
+    // change, the new one's (Gavin 2026-10-29). Null while any of them has none.
     private void ShowTimeRemaining(PlaybackParagraph from)
     {
         if (_playingDocuments.Count == 0 || from == _remainingFrom)
@@ -1475,11 +1484,21 @@ public partial class MainViewModel : ObservableObject
         }
 
         _remainingFrom = from;
-        IEnumerable<DocumentBlock> blocks = _playingDocuments[from.Document].Blocks.Skip(from.Block)
-            .Concat(_playingDocuments.Skip(from.Document + 1).SelectMany(item => item.Blocks));
-        TimeRemaining = _appliedTiming is VoiceTiming timing
-            ? DurationEstimate.Of(Segmenter.Split(blocks), timing)
-            : null;
+        TimeSpan remaining = TimeSpan.Zero;
+        for (int index = from.Document; index < _playingDocuments.Count; index++)
+        {
+            DocumentItem document = _playingDocuments[index];
+            if (!_appliedTimings.TryGetValue(document, out VoiceTiming? timing))
+            {
+                TimeRemaining = null;
+                return;
+            }
+
+            IEnumerable<DocumentBlock> blocks = index == from.Document ? document.Blocks.Skip(from.Block) : document.Blocks;
+            remaining += DurationEstimate.Of(Segmenter.Split(blocks), timing);
+        }
+
+        TimeRemaining = remaining;
     }
 
     // After the timing or the documents queued change: worked out again from the same paragraph.

@@ -509,6 +509,21 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.True(viewModel.HadProblemsThisSession());
     });
 
+    // Gavin's Dorian Gray (2026-11-12) was estimated 34% longer alone than behind Alice: the voice was
+    // timed once, on the first document's text, for every document. Here Alpha's clips last twice as
+    // long a character as Bravo's, and Bravo's estimate must not change when Alpha goes before it.
+    [Fact]
+    public void Estimate_OfADocument_DoesNotDependOnTheOneBeforeIt() => SingleThreadContext.Run(async () =>
+    {
+        provider.ClipLengthFor = ssml => ssml.Contains("Alpha") ? 2 * FakeProvider.ClipLength : FakeProvider.ClipLength;
+        MainViewModel alone = CreateViewModel(BravoDocument);
+        await WaitUntilAsync(() => alone.Documents[0].EstimatedDuration is not null);
+        MainViewModel behindAlpha = CreateViewModel(AlphaDocument, BravoDocument);
+        await WaitUntilAsync(() => behindAlpha.Documents[1].EstimatedDuration is not null);
+
+        Assert.Equal(alone.Documents[0].EstimatedDuration, behindAlpha.Documents[1].EstimatedDuration);
+    });
+
     // Time remaining runs to the end of the last document queued, not of the one heard.
     [Fact]
     public void TimeRemaining_CountsTheDocumentsStillToPlay() => SingleThreadContext.Run(async () =>
@@ -731,10 +746,10 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         Assert.All(heard, call => Assert.Equal(call.Paragraph != "Paragraph one.", call.Ssml.Contains("pitch='high'")));
     });
 
-    // The voice is timed on the long paragraph alone (DurationEstimate.SampleText stops past 500
-    // characters), whose fake clip lasts 0.2 s a character and has no quiet. So the long paragraph is
-    // 106.2 s, the short one 6 s, and both together that plus one paragraph pause. Once the player is
-    // in the short one, only it is left.
+    // The voice is timed on both paragraphs (a document this short is sampled whole), whose fake clips
+    // last 0.2 s a character and have no quiet. So the long paragraph is 106.2 s, the short one 6 s,
+    // and both together that plus one paragraph pause. Once the player is in the short one, only it is
+    // left.
     [Fact]
     public void TimeRemaining_CountsWhatIsLeftFromTheParagraphHeard() => SingleThreadContext.Run(async () =>
     {
@@ -742,7 +757,7 @@ public sealed class MainViewModelPlaybackTests : IDisposable
         string shortParagraph = "The short last one has thirty.";
         Assert.Equal(531, longParagraph.Length);
         Assert.Equal(30, shortParagraph.Length);
-        provider.ClipLengthFor = ssml => ssml.Length > 500 ? 16000 * 531 / 5 : FakeProvider.ClipLength;
+        provider.ClipLengthFor = ssml => ssml.Length > 500 ? 16000 * 531 / 5 : 16000 * 30 / 5;
         IReadOnlyList<DocumentBlock> blocks =
             [new(BlockKind.Paragraph, longParagraph), new(BlockKind.Paragraph, shortParagraph)];
         MainViewModel viewModel = CreateViewModel(blocks);

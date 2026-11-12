@@ -347,7 +347,7 @@ Only 64-bit voices appear. A voice that installs for 32-bit programs only isn't 
   <data name="HelpLengthEstimateBody" xml:space="preserve">
     <value>Beside Save&#8230;, the app shows how many documents there are and about how long the audio will be, such as "3 documents &#183; about 47 min". Each row in the list shows its own. While it times a voice, it says "estimating length&#8230;".
 
-The estimate comes from timing the chosen voice on a short piece of your own text at the chosen speed, so it changes when you change voice or speed. It is rounded to the minute, and is usually within a few percent of the saved file's length.</value>
+The estimate comes from timing the chosen voice on a few short passages from each document at the chosen speed, so it changes when you change voice or speed. It is rounded to the minute, and is usually within a few percent of the saved file's length.</value>
   </data>
   <data name="HelpSavingTitle" xml:space="preserve"><value>Saving audio</value></data>
   <data name="HelpSavingBody" xml:space="preserve">
