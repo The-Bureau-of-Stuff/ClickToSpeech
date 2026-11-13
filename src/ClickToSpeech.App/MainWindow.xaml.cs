@@ -3,6 +3,7 @@ using Bureau.Common;
 using Bureau.Common.Help;
 using Bureau.Common.Messages;
 using ClickToSpeech.App.Diagnostics;
+using ClickToSpeech.App.Layout;
 using ClickToSpeech.App.State;
 using ClickToSpeech.App.ViewModels;
 using ClickToSpeech.Core.Audio;
@@ -33,6 +34,7 @@ public sealed partial class MainWindow : Window
     private const string SkippedMessageKey = "skipped";
     private const string SavedMessageKey = "saved";
     private const string ErrorMessageKey = "error";
+    private const string HeldBlocksMessageKey = "held";
 
     private readonly SpeechEngines _engines = new();
 
@@ -75,6 +77,8 @@ public sealed partial class MainWindow : Window
     private int? _clickedBlock;
     private long _clickedAt;
 
+    private readonly HeldBlocksNotice _heldBlocksNotice = new();
+
     public MainWindow(LaunchSelection selection)
     {
         InitializeComponent();
@@ -109,6 +113,7 @@ public sealed partial class MainWindow : Window
         PreviewScrollViewer.DirectManipulationStarted += (_, _) => NoteUserScrolled();
         PreviewScrollViewer.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(PreviewScrollViewer_PointerPressed), true);
         PreviewScrollViewer.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(PreviewScrollViewer_KeyDown), true);
+        ((BlockStackLayout)BlocksRepeater.Layout).BlocksHeld += BlockStackLayout_BlocksHeld;
 
         ViewModel.PlaybackVoiceFailed += (_, voice) =>
             ShowError(string.Format(ResourceLoader.GetString("PlaybackFailedFormat"), voice.Name));
@@ -209,6 +214,16 @@ public sealed partial class MainWindow : Window
     public MainViewModel ViewModel { get; }
 
     public void ShowError(string message) => Messages.Show(ErrorMessageKey, MessageSeverity.Error, message);
+
+    // The text pane held its blocks still to stop a layout cycle (LayoutRoundPasses), so some may sit
+    // a little out of place until it is scrolled.
+    private void BlockStackLayout_BlocksHeld(object? sender, EventArgs e)
+    {
+        if (ViewModel.SelectedDocument is DocumentItem shown && _heldBlocksNotice.ShouldTell(shown))
+        {
+            Messages.Show(HeldBlocksMessageKey, MessageSeverity.Info, ResourceLoader.GetString("BlocksHeldMessage"));
+        }
+    }
 
     private void ShowSkipped(IReadOnlyList<SkippedItem> items)
     {

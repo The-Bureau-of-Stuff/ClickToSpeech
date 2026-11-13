@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:ClickToSpeech.App.ViewModels"
     xmlns:converters="using:ClickToSpeech.App.Converters"
+    xmlns:layout="using:ClickToSpeech.App.Layout"
     xmlns:documents="using:ClickToSpeech.Core.Documents"
     xmlns:about="using:Bureau.Common.About"
     xmlns:help="using:Bureau.Common.Help"
@@ -546,7 +547,8 @@
 
                     <!-- Preview pane (spec §4.5): read-only, so a bad extraction is caught before
                          minutes go on synthesis. ItemsRepeater virtualises, which a 568-page book
-                         needs. The text sits 20 in as before: the pane's 12 and each block's 8. Tab
+                         needs, on BlockStackLayout: StackLayout's height estimates froze the window
+                         when the scroll bar was dragged into a long book. The text sits 20 in as before: the pane's 12 and each block's 8. Tab
                          enters the text once and the arrow keys move between its blocks, or a long
                          book would be thousands of tab stops. -->
                     <Border
@@ -566,7 +568,11 @@
                                     ItemsSource="{x:Bind ViewModel.SelectedDocument.Blocks, Mode=OneWay}"
                                     ItemTemplate="{StaticResource BlockTemplate}"
                                     MaxWidth="760"
-                                    HorizontalAlignment="Left"/>
+                                    HorizontalAlignment="Left">
+                                    <ItemsRepeater.Layout>
+                                        <layout:BlockStackLayout/>
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
                             </ScrollViewer>
                             <TextBlock
                                 Margin="20,16"

@@ -423,5 +423,6 @@ Esc | Close Help</value>
   </data>
 
   <!-- Unhandled-exception fallback (App.xaml.cs) -->
+  <data name="BlocksHeldMessage" xml:space="preserve"><value>The text took longer than usual to arrange, so some of it may sit slightly out of place. Scrolling a little puts it right.</value></data>
   <data name="UnexpectedErrorMessage" xml:space="preserve"><value>Something unexpected happened. Details were saved to a local log — see About &gt; Diagnostics.</value></data>
 </root>
