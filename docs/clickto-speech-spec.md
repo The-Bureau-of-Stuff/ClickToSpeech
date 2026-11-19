@@ -131,7 +131,9 @@ items exist **only in ClickTo: PDF today**, so they will not appear in a port fr
 
 - **`BureauApps`**: add this app to the list in `Bureau.Common` — **shipped apps only, so this
   happens at release, not during the build** — then move *every* app's submodule pin so all of
-  them list it. It is a four-repo change.
+  them list it. It is a four-repo change. **Done**, checked 2026-11-19: Bureau.Common `6bfb754`
+  lists ClickTo: Speech (added in `83c0cac`, Store ID 9N37B96CS0P5) and all four apps are pinned
+  there.
 - **Privacy policy**: a folder in the public `privacy-policies` repo at
   `<App>/privacy-policy/index.html`, served at
   `https://the-bureau-of-stuff.github.io/privacy-policies/<App>/privacy-policy/`. That URL is
