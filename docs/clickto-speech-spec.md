@@ -1,6 +1,6 @@
 # ClickTo: Speech — Technical Specification
 
-**Project naming:** `ClickToSpeech.*`, following ClickTo: Slideshow. `Img2PDF` was the only app
+**Project naming:** `ClickToSpeech.*`, following ClickTo: Slideshow. `Img2PDF` (now ClickToPDF) was the only app
 to use an internal codename, and it stays the exception (decided 2026-10-02).
 **Product name:** ClickTo: Speech
 **Target:** Windows 11 (22H2+), Windows 10 20H1+ as secondary
@@ -9,7 +9,7 @@ to use an internal codename, and it stays the exception (decided 2026-10-02).
 diagnostics, theme, title bar, rating prompt, cross-promo panel) comes from the `Bureau.Common`
 library as a git submodule. Moderate source-level reuse of app logic from ClickTo: Slideshow
 (`ClickToSlideshow`, the newer and preferred source) and ClickTo: PDF
-(`Img2PDF`).
+(`ClickToPDF`).
 **Start here:** §0 — how this app sits on the shared repo, and the family behaviour it inherits.
 
 ---
@@ -64,7 +64,7 @@ says explicitly why this app differs. Raise a conflict rather than quietly diver
 | This app's engine (`.Core`) | New work | §4 |
 
 Copy csproj, vcxproj and wapproj settings from **`ClickToSlideshow`** — the newest app — not
-from `Img2PDF`. Same for the shell extension: start from `ClickToSlideshow.ShellExtension`.
+from `ClickToPDF`. Same for the shell extension: start from `ClickToSlideshow.ShellExtension`.
 
 ### 0.3 Standard behaviour required from day one
 
@@ -220,7 +220,7 @@ one careless dependency destroys it.
 
 ### 4.1 Shell extension (`ClickToSpeech.ShellExtension`)
 
-Ported from `ClickToSlideshow.ShellExtension`, not `Img2PDF.ShellExtension`: new CLSID, new
+Ported from `ClickToSlideshow.ShellExtension`, not `ClickToPDF.ShellExtension`: new CLSID, new
 exe name, new title, new extension table.
 
 **Supported extensions:** `.txt .md .rtf .docx .pdf .epub` *(see §4.2 for which are v1)*
