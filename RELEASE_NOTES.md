@@ -3,7 +3,7 @@
 What changed in each release, written for the people who use the app. Newest first. Each entry is
 added in the same commit as the change it describes.
 
-## 1.0.0 — not yet released
+## 1.0.0 — 21 November 2026
 
 First release on the Microsoft Store.
 
