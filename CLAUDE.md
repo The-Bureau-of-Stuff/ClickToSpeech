@@ -40,7 +40,7 @@ at `external/Bureau.Common` and pinned to one commit.
 - **Pinned to `fd5b4ec`**, moved on 2026-10-31 to pick up the shared Help window (`Help/`). Before
   that `839f5f3` (2026-10-27) brought the code style in family-context.md. `75e48ca` (2026-10-25) is the floor: it holds the
   rating-prompt fix (the Store rating API crashed the sideloaded 0.7.0 package after a clean save).
-  Other pin moves happen in every app at once (`../bureau-internal/Bureau.Common/parallel-build-plan.md` (private) §5).
+  Other pin moves happen in every app at once (`external/Bureau.Common/docs/parallel-build-plan.md` §5).
 
 ## Build
 ```
