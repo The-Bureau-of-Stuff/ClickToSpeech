@@ -37,10 +37,11 @@ at `external/Bureau.Common` and pinned to one commit.
   calls, its own resource map for strings, and the WindowsAppSDK version kept in step with
   this app's.
 - App-specific resources stay in this app's `App.xaml` (so far the read-aloud highlight brushes).
-- **Pinned to `fd5b4ec`**, moved on 2026-10-31 to pick up the shared Help window (`Help/`). Before
-  that `839f5f3` (2026-10-27) brought the code style in family-context.md. `75e48ca` (2026-10-25) is the floor: it holds the
-  rating-prompt fix (the Store rating API crashed the sideloaded 0.7.0 package after a clean save).
-  Other pin moves happen in every app at once (`external/Bureau.Common/docs/parallel-build-plan.md` §5).
+- **Pinned to the same commit as every other app** (`git submodule status` shows it); pin moves
+  happen in every app at once (`external/Bureau.Common/docs/parallel-build-plan.md` §5). Never go
+  below `86b41cf`: it holds the rating-prompt fix (the Store rating API crashed the sideloaded 0.7.0
+  package after a clean save). Speech also relies on `f8d38e7` (code style in family-context.md) and
+  `644db57` (the shared Help window, `Help/`).
 
 ## Build
 ```
